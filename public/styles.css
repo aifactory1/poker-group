@@ -27,7 +27,31 @@
       min-height: 100vh;
       line-height: 1.45;
     }
-    a { color: var(--gold-light); }
+    /* Links on light surfaces stay dark green in every state.
+       Gold is reserved for dark-green chrome (header outlines, chip). */
+    a,
+    a:link,
+    a:visited,
+    a:hover,
+    a:active,
+    a:focus,
+    a:focus-visible {
+      color: var(--felt-dark);
+    }
+    a:hover,
+    a:focus-visible {
+      color: #14532d;
+    }
+    a.host-phone,
+    a.host-phone:link,
+    a.host-phone:visited,
+    a.host-phone:hover,
+    a.host-phone:active,
+    a.host-phone:focus,
+    a.host-phone:focus-visible {
+      color: var(--felt-dark);
+      font-weight: 600;
+    }
     .demo-banner {
       position: sticky; top: 0; z-index: 100;
       background: #5c1a1a; color: #ffe8e8;
@@ -142,11 +166,19 @@
     .btn:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
     .btn-primary { background: var(--felt); color: var(--cream); }
     .btn-primary:hover { background: var(--felt-light); }
+    a.btn-primary:link, a.btn-primary:visited, a.btn-primary:hover, a.btn-primary:active, a.btn-primary:focus {
+      color: var(--cream);
+    }
     .btn-secondary { background: var(--cream-dim); color: var(--ink); border: 1px solid #d0c6b0; }
     .btn-secondary:hover { background: #e0d7c4; }
+    a.btn-secondary:link, a.btn-secondary:visited, a.btn-secondary:hover, a.btn-secondary:active, a.btn-secondary:focus {
+      color: var(--ink);
+    }
     .btn-danger { background: var(--no); color: #fff; }
+    a.btn-danger:link, a.btn-danger:visited, a.btn-danger:hover, a.btn-danger:active, a.btn-danger:focus { color: #fff; }
     .btn-ghost { background: transparent; color: var(--cream); border: 1px solid rgba(255,255,255,.35); }
     .btn-ghost:hover { background: rgba(255,255,255,.1); }
+    a.btn-ghost:link, a.btn-ghost:visited, a.btn-ghost:hover, a.btn-ghost:active, a.btn-ghost:focus { color: var(--cream); }
     .btn-sm { padding: .35rem .65rem; font-size: .82rem; border-radius: 8px; }
     .rsvp-btns { display: flex; flex-wrap: wrap; gap: .55rem; margin: .75rem 0; }
     .btn-yes { background: var(--yes); color: #fff; border: 2px solid transparent; }
@@ -272,6 +304,7 @@
       font-weight: 600;
     }
     .btn-quiet:hover { background: #ebe3d1; }
+    a.btn-quiet:link, a.btn-quiet:visited, a.btn-quiet:hover, a.btn-quiet:active, a.btn-quiet:focus { color: #555; }
     .swatch.past { background: #ece8df; border-color: #cfc5b0; }
     @media (max-width: 400px) {
       .wrap { padding-left: .6rem; padding-right: .6rem; }
@@ -347,7 +380,12 @@
     .flash-error { background: #f8d7da; color: #721c24; border: 1px solid #f5c2c7; }
     .flash-ok { background: #d4edda; color: #155724; border: 1px solid #c3e6cb; }
     .flash-info { background: #fff3cd; color: #664d03; border: 1px solid #ffecb5; }
-    nav.tabs a {
+    nav.tabs a,
+    nav.tabs a:link,
+    nav.tabs a:visited,
+    nav.tabs a:hover,
+    nav.tabs a:active,
+    nav.tabs a:focus {
       appearance: none; border: none; background: transparent; color: var(--cream);
       padding: .55rem .9rem; border-radius: 999px; cursor: pointer;
       font: inherit; font-size: .9rem; font-weight: 600; opacity: .85;
@@ -355,8 +393,14 @@
     }
     nav.tabs a:hover, nav.tabs a:focus-visible {
       background: rgba(255,255,255,.12); outline: 2px solid var(--gold-light); outline-offset: 1px; opacity: 1;
+      color: var(--cream);
     }
-    nav.tabs a[aria-current="page"] {
+    nav.tabs a[aria-current="page"],
+    nav.tabs a[aria-current="page"]:link,
+    nav.tabs a[aria-current="page"]:visited,
+    nav.tabs a[aria-current="page"]:hover,
+    nav.tabs a[aria-current="page"]:active,
+    nav.tabs a[aria-current="page"]:focus {
       background: var(--cream); color: var(--felt-dark); opacity: 1; box-shadow: 0 2px 6px var(--shadow);
     }
     .sr-only {
@@ -366,12 +410,18 @@
     .copy-link { font-family: var(--mono); font-size: .78rem; word-break: break-all; }
     .inactive { opacity: .6; }
     .vis-tag { font-size: .75rem; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; color: #666; }
-    a.cal-day { text-decoration: none; color: inherit; }
-    a.cal-day.in-month { color: var(--ink); }
-    a.cal-day.monday-game { color: #fff; }
-    a.cal-day.exception { color: #fff; }
-    a.cal-day.holiday { color: #1a1a1a; }
-    a.cal-day.selected { color: #fff !important; }
+    a.cal-day, a.cal-day:link, a.cal-day:visited, a.cal-day:hover, a.cal-day:active, a.cal-day:focus {
+      text-decoration: none; color: inherit;
+    }
+    a.cal-day.in-month, a.cal-day.in-month:link, a.cal-day.in-month:visited { color: var(--ink); }
+    a.cal-day.monday-game, a.cal-day.monday-game:link, a.cal-day.monday-game:visited,
+    a.cal-day.monday-game:hover, a.cal-day.monday-game:active { color: #fff; }
+    a.cal-day.exception, a.cal-day.exception:link, a.cal-day.exception:visited,
+    a.cal-day.exception:hover, a.cal-day.exception:active { color: #fff; }
+    a.cal-day.holiday, a.cal-day.holiday:link, a.cal-day.holiday:visited,
+    a.cal-day.holiday:hover, a.cal-day.holiday:active { color: #1a1a1a; }
+    a.cal-day.selected, a.cal-day.selected:link, a.cal-day.selected:visited,
+    a.cal-day.selected:hover, a.cal-day.selected:active { color: #fff !important; }
     nav.tabs { align-items: center; }
     @media (max-width: 720px) {
       .header-actions { width: 100%; }

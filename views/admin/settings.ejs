@@ -77,7 +77,7 @@
               <td><%= h.address || '—' %></td>
               <td>
                 <% if (h.phone) { %>
-                  <a href="tel:<%= String(h.phone).replace(/[^\d+]/g, '') %>"><%= h.phone %></a>
+                  <a class="host-phone" href="tel:<%= String(h.phone).replace(/[^\d+]/g, '') %>"><%= h.phone %></a>
                 <% } else { %>—<% } %>
               </td>
               <td>

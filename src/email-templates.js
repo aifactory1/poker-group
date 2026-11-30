@@ -79,7 +79,7 @@ function detailsHtml({ dateLabel, timeLabel, venue, address, phone }) {
     const href = telHref(phone);
     rows.push(
       href
-        ? '<a href="' + escapeHtml(href) + '" style="color:#0f5c38;font-weight:600;">' + escapeHtml(phone) + '</a>'
+        ? '<a class="host-phone" href="' + escapeHtml(href) + '" style="color:#0a3d26;font-weight:600;">' + escapeHtml(phone) + '</a>'
         : escapeHtml(phone)
     );
   }
@@ -121,7 +121,9 @@ function wrap({ title, preheader, bodyHtml }) {
   return (
     '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width, initial-scale=1">' +
-    '<title>' + escapeHtml(title) + '</title></head>' +
+    '<title>' + escapeHtml(title) + '</title>' +
+    '<style>a.host-phone,a.host-phone:link,a.host-phone:visited,a.host-phone:hover,a.host-phone:active,a.host-phone:focus,a.content-link,a.content-link:link,a.content-link:visited,a.content-link:hover,a.content-link:active,a.content-link:focus{color:#0a3d26 !important;font-weight:600;}</style>' +
+    '</head>' +
     '<body style="margin:0;padding:0;background:#0a3d26;">' +
     (preview
       ? '<div style="display:none;max-height:0;overflow:hidden;opacity:0;">' + preview + '</div>'
@@ -154,7 +156,7 @@ function linkLine(href, label) {
   const text = label || href;
   return (
     '<p style="margin:16px 0 0;font-size:15px;">' +
-    '<a href="' + escapeHtml(href) + '" style="color:#0f5c38;font-weight:600;">' + escapeHtml(text) + '</a>' +
+    '<a class="content-link" href="' + escapeHtml(href) + '" style="color:#0a3d26;font-weight:600;">' + escapeHtml(text) + '</a>' +
     '</p>'
   );
 }

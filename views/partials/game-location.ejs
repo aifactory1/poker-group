@@ -2,6 +2,6 @@
   <span id="<%= idPrefix %>-game-venue"><strong>Where:</strong> <%= location.name %></span>
   <% if (location.address) { %><br /><span id="<%= idPrefix %>-game-address"><%= location.address %></span><% } %>
   <% if (location.phone) { %>
-    <br /><% if (location.telHref) { %><a id="<%= idPrefix %>-game-phone" href="<%= location.telHref %>"><%= location.phone %></a><% } else { %><span id="<%= idPrefix %>-game-phone"><%= location.phone %></span><% } %>
+    <br /><% if (location.telHref) { %><a class="host-phone" id="<%= idPrefix %>-game-phone" href="<%= location.telHref %>"><%= location.phone %></a><% } else { %><span id="<%= idPrefix %>-game-phone"><%= location.phone %></span><% } %>
   <% } %>
 <% } %>

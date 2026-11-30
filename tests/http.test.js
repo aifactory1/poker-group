@@ -122,6 +122,10 @@ describe('HTTP flows', () => {
     assert.match(css.text, /#whos-table th\.col-center/);
     assert.match(css.text, /#attendees-table th\.col-center/);
     assert.match(css.text, /text-align:\s*center\s*!important/);
+    assert.match(css.text, /a:visited\s*,/);
+    assert.match(css.text, /a\.host-phone:visited/);
+    assert.match(css.text, /color:\s*var\(--felt-dark\)/);
+    assert.doesNotMatch(css.text, /\ba\s*\{\s*color:\s*var\(--gold-light\)/);
   });
 
   it('admin can add, edit, and delete a player, and skip a Monday', async () => {

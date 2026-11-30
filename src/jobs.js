@@ -34,6 +34,13 @@ async function tick(now = new Date()) {
   const hhmm = nowTimeHHMM(now);
   const dow = weekdayUTC(iso);
 
+  const scheduled = await svc.runScheduledAnnouncementsJob(now);
+  if (scheduled && scheduled.sent) {
+    console.log('[jobs] scheduled announcements', 'sent=' + scheduled.sent);
+  } else if (scheduled && scheduled.failed) {
+    console.log('[jobs] scheduled announcements', 'failed=' + scheduled.failed);
+  }
+
   if (dow === Number(st.invite_weekday) && hhmm >= st.invite_time && !already('invite', iso, st.invite_time)) {
     const result = await svc.runInviteJob(now);
     mark('invite', iso, st.invite_time);

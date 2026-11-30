@@ -30,6 +30,21 @@ const HOSTS_SQL = `CREATE TABLE IF NOT EXISTS hosts (
   created_at TEXT NOT NULL
 )`;
 
+const SCHEDULED_ANNOUNCEMENTS_SQL = `CREATE TABLE IF NOT EXISTS scheduled_announcements (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  audience TEXT NOT NULL,
+  player_ids_json TEXT,
+  subject TEXT NOT NULL,
+  body TEXT NOT NULL,
+  send_at TEXT NOT NULL,
+  send_at_local TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  created_by TEXT,
+  sent_at TEXT,
+  recipient_count INTEGER,
+  created_at TEXT NOT NULL
+)`;
+
 const ALTERS = [
   { table: 'settings', column: 'default_venue', ddl: "TEXT NOT NULL DEFAULT ''" },
   { table: 'game_nights', column: 'venue', ddl: 'TEXT' },
@@ -98,6 +113,11 @@ async function applySchemaUpdates(db) {
       ? HOSTS_SQL.replace(/INTEGER PRIMARY KEY AUTOINCREMENT/g, 'SERIAL PRIMARY KEY')
       : HOSTS_SQL;
   await db.exec(hostsSql);
+  const scheduledSql =
+    db.dialect === 'postgres'
+      ? SCHEDULED_ANNOUNCEMENTS_SQL.replace(/INTEGER PRIMARY KEY AUTOINCREMENT/g, 'SERIAL PRIMARY KEY')
+      : SCHEDULED_ANNOUNCEMENTS_SQL;
+  await db.exec(scheduledSql);
   for (const a of ALTERS) {
     await addColumnIfMissing(db, a.table, a.column, a.ddl);
   }

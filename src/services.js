@@ -12,6 +12,8 @@ const {
   formatShortDate,
   formatTime12,
   phoenixDateTime,
+  parsePhoenixLocalDateTime,
+  formatPhoenixDateTimeLabel,
   daysInMonth,
 } = require('./dates');
 const notify = require('./notify');
@@ -944,6 +946,168 @@ async function listAnnouncements(limit = 20) {
   return await getDb().all('SELECT * FROM announcements ORDER BY id DESC LIMIT ?', [limit]);
 }
 
+function parseStoredPlayerIds(raw) {
+  if (raw == null || raw === '') return [];
+  if (Array.isArray(raw)) return normalizePlayerIds(raw);
+  try {
+    return normalizePlayerIds(JSON.parse(raw));
+  } catch {
+    return normalizePlayerIds(raw);
+  }
+}
+
+function audienceLabel(audience) {
+  if (audience === 'selected' || audience === 'custom') return 'Specific players';
+  if (audience === 'all') return 'Everyone';
+  if (audience === 'yes') return 'Coming';
+  if (audience === 'no') return 'Not coming';
+  return audience || '';
+}
+
+async function scheduleAnnouncement({ audience, subject, body, playerIds, sendAtLocal, createdBy, now } = {}) {
+  const parsed = parsePhoenixLocalDateTime(sendAtLocal);
+  if (!parsed) {
+    throw Object.assign(new Error('Enter a valid date and time.'), { status: 400 });
+  }
+  const current = now instanceof Date ? now : new Date();
+  if (parsed.at.getTime() <= current.getTime()) {
+    throw Object.assign(new Error('Choose a future date and time.'), { status: 400 });
+  }
+  const preview = await previewAnnouncement({ audience, subject, body, playerIds });
+  if (isSelectedAudience(preview.audience) && !preview.recipients.length) {
+    throw Object.assign(new Error('Select at least one player.'), { status: 400 });
+  }
+  const ids = isSelectedAudience(preview.audience) ? preview.playerIds : [];
+  const ts = nowIso();
+  const result = await getDb().run(
+    `INSERT INTO scheduled_announcements
+      (audience, player_ids_json, subject, body, send_at, send_at_local, status, created_by, sent_at, recipient_count, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, NULL, NULL, ?)`,
+    [
+      preview.audience,
+      ids.length ? JSON.stringify(ids) : null,
+      String(subject || ''),
+      String(body || ''),
+      parsed.at.toISOString(),
+      parsed.local,
+      createdBy ? String(createdBy) : null,
+      ts,
+    ]
+  );
+  return {
+    id: result.lastInsertRowid,
+    audience: preview.audience,
+    playerIds: ids,
+    subject: String(subject || ''),
+    body: String(body || ''),
+    send_at: parsed.at.toISOString(),
+    send_at_local: parsed.local,
+    sendAtLabel: formatPhoenixDateTimeLabel(parsed.local),
+    status: 'pending',
+    created_by: createdBy ? String(createdBy) : null,
+    count: preview.count,
+  };
+}
+
+async function decorateScheduledAnnouncement(row) {
+  if (!row) return row;
+  const playerIds = parseStoredPlayerIds(row.player_ids_json);
+  const preview = await previewAnnouncement({
+    audience: row.audience,
+    subject: row.subject,
+    body: row.body,
+    playerIds,
+  });
+  const count = row.status === 'sent' && row.recipient_count != null ? Number(row.recipient_count) : preview.count;
+  return {
+    ...row,
+    playerIds,
+    count,
+    audienceLabel: audienceLabel(row.audience),
+    sendAtLabel: formatPhoenixDateTimeLabel(row.send_at_local),
+  };
+}
+
+async function listScheduledAnnouncements({ status = 'pending' } = {}) {
+  const rows = status
+    ? await getDb().all(
+        'SELECT * FROM scheduled_announcements WHERE status = ? ORDER BY send_at ASC, id ASC',
+        [status]
+      )
+    : await getDb().all('SELECT * FROM scheduled_announcements ORDER BY send_at ASC, id ASC');
+  const out = [];
+  for (const row of rows || []) out.push(await decorateScheduledAnnouncement(row));
+  return out;
+}
+
+async function getScheduledAnnouncement(id) {
+  const row = await getDb().get('SELECT * FROM scheduled_announcements WHERE id = ?', [id]);
+  return row ? await decorateScheduledAnnouncement(row) : undefined;
+}
+
+async function cancelScheduledAnnouncement(id) {
+  const row = await getDb().get('SELECT * FROM scheduled_announcements WHERE id = ?', [id]);
+  if (!row) throw Object.assign(new Error('That scheduled announcement was not found.'), { status: 404 });
+  if (row.status !== 'pending') {
+    throw Object.assign(new Error('Only a pending announcement can be cancelled.'), { status: 400 });
+  }
+  const res = await getDb().run(
+    `UPDATE scheduled_announcements SET status = 'cancelled' WHERE id = ? AND status = 'pending'`,
+    [id]
+  );
+  if (!Number(res.changes)) {
+    throw Object.assign(new Error('Only a pending announcement can be cancelled.'), { status: 400 });
+  }
+  return await decorateScheduledAnnouncement({ ...row, status: 'cancelled' });
+}
+
+async function runScheduledAnnouncementsJob(now = new Date()) {
+  const due = await getDb().all(
+    `SELECT * FROM scheduled_announcements
+     WHERE status = 'pending' AND send_at <= ?
+     ORDER BY send_at ASC, id ASC`,
+    [now.toISOString()]
+  );
+  const sent = [];
+  const failed = [];
+  for (const row of due || []) {
+    const claimed = await getDb().run(
+      `UPDATE scheduled_announcements SET status = 'sending' WHERE id = ? AND status = 'pending'`,
+      [row.id]
+    );
+    if (!Number(claimed.changes)) continue;
+    try {
+      const result = await sendAnnouncement({
+        audience: row.audience,
+        subject: row.subject,
+        body: row.body,
+        playerIds: parseStoredPlayerIds(row.player_ids_json),
+      });
+      const ts = nowIso();
+      await getDb().run(
+        `UPDATE scheduled_announcements SET status = 'sent', sent_at = ?, recipient_count = ? WHERE id = ?`,
+        [ts, result.count, row.id]
+      );
+      await notify.log('scheduled_announcement', {
+        scheduledId: row.id,
+        audience: row.audience,
+        subject: row.subject,
+        send_at: row.send_at,
+        recipient_count: result.count,
+        ...result.delivery,
+      });
+      sent.push({ id: row.id, count: result.count, delivery: result.delivery });
+    } catch (err) {
+      await getDb().run(
+        `UPDATE scheduled_announcements SET status = 'pending' WHERE id = ? AND status = 'sending'`,
+        [row.id]
+      );
+      failed.push({ id: row.id, error: err && err.message ? err.message : String(err) });
+    }
+  }
+  return { ok: true, sent: sent.length, failed: failed.length, results: sent, errors: failed };
+}
+
 async function immediateUpcomingMonday(now = new Date()) {
   const monday = upcomingMondayOnOrAfter(todayISO(now));
   return await ensureGameNight(monday);
@@ -1522,6 +1686,12 @@ module.exports = {
   sendAnnouncement,
   sendTestAnnouncement,
   listAnnouncements,
+  scheduleAnnouncement,
+  listScheduledAnnouncements,
+  getScheduledAnnouncement,
+  cancelScheduledAnnouncement,
+  runScheduledAnnouncementsJob,
+  audienceLabel,
   runInviteJob,
   runReminderJob,
   runGameDaySummaryJob,

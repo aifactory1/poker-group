@@ -108,6 +108,20 @@ const SQLITE_SCHEMA = [
     sent_at TEXT,
     FOREIGN KEY (game_night_id) REFERENCES game_nights(id) ON DELETE SET NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS scheduled_announcements (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    audience TEXT NOT NULL,
+    player_ids_json TEXT,
+    subject TEXT NOT NULL,
+    body TEXT NOT NULL,
+    send_at TEXT NOT NULL,
+    send_at_local TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_by TEXT,
+    sent_at TEXT,
+    recipient_count INTEGER,
+    created_at TEXT NOT NULL
+  )`,
   `CREATE TABLE IF NOT EXISTS job_logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     job_type TEXT NOT NULL,

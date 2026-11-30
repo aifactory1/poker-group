@@ -8,6 +8,7 @@ const {
   todayISO,
   formatNiceDate,
   formatTime12,
+  phoenixNowLocal,
   weekdayName,
   daysInMonth,
   monthLabel,
@@ -378,6 +379,8 @@ function announceFormParams(source = {}) {
   });
   const testEmail = source.test_email != null ? String(source.test_email).trim() : '';
   if (testEmail) params.set('test_email', testEmail);
+  const sendAtLocal = source.send_at_local != null ? String(source.send_at_local).trim() : '';
+  if (sendAtLocal) params.set('send_at_local', sendAtLocal);
   for (const id of svc.normalizePlayerIds(source.player_ids)) {
     params.append('player_ids', String(id));
   }
@@ -407,6 +410,7 @@ router.get('/announce', async (req, res) => {
   }
   const queryEmail = req.query.test_email != null ? String(req.query.test_email).trim() : '';
   const testEmail = queryEmail || (req.admin && req.admin.email) || '';
+  const sendAtLocal = req.query.send_at_local != null ? String(req.query.send_at_local) : '';
   res.render('admin/announce', {
     title: 'Announce',
     nav: 'announce',
@@ -419,6 +423,9 @@ router.get('/announce', async (req, res) => {
     playerIds,
     audienceCounts,
     testEmail,
+    sendAtLocal,
+    scheduleMin: phoenixNowLocal(),
+    scheduled: await svc.listScheduledAnnouncements({ status: 'pending' }),
     history: await svc.listAnnouncements(10),
     formatNiceDate,
     formatTime12,
@@ -443,6 +450,34 @@ router.post('/announce/test', async (req, res) => {
     req.flash('error', err.message);
   }
   res.redirect('/announce?' + announceFormParams(req.body).toString());
+});
+
+router.post('/announce/schedule', async (req, res) => {
+  try {
+    const result = await svc.scheduleAnnouncement({
+      audience: req.body.audience,
+      subject: req.body.subject,
+      body: req.body.body,
+      playerIds: req.body.player_ids,
+      sendAtLocal: req.body.send_at_local,
+      createdBy: req.admin && req.admin.email,
+    });
+    req.flash('ok', 'Scheduled for ' + result.sendAtLabel + '.');
+    return res.redirect('/announce');
+  } catch (err) {
+    req.flash('error', err.message);
+    return res.redirect('/announce?' + announceFormParams(req.body).toString());
+  }
+});
+
+router.post('/announce/scheduled/:id/cancel', async (req, res) => {
+  try {
+    await svc.cancelScheduledAnnouncement(req.params.id);
+    req.flash('ok', 'Scheduled announcement cancelled.');
+  } catch (err) {
+    req.flash('error', err.message);
+  }
+  res.redirect('/announce');
 });
 
 router.post('/announce/send', async (req, res) => {

@@ -457,6 +457,28 @@
       if (!confirm(msg)) ev.preventDefault();
     });
 
+    var sendAt = document.getElementById('announce-send-at');
+    if (sendAt) {
+      function phoenixNowLocal() {
+        var parts = new Intl.DateTimeFormat('en-CA', {
+          timeZone: 'America/Phoenix',
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: false
+        }).formatToParts(new Date());
+        var get = function (t) {
+          var part = parts.find(function (p) { return p.type === t; });
+          return part ? part.value : '';
+        };
+        return get('year') + '-' + get('month') + '-' + get('day') + 'T' + get('hour') + ':' + get('minute');
+      }
+      var nowLocal = phoenixNowLocal();
+      if (nowLocal) sendAt.min = nowLocal;
+    }
+
     syncAudience();
   })();
 

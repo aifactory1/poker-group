@@ -813,6 +813,37 @@ describe('HTTP flows', () => {
     }
   });
 
+  it('schedules an announcement and can cancel it from the page', async () => {
+    const c = new Client();
+    let page = await c.get('/login');
+    await c.post('/login', { _csrf: csrfFrom(page.text), email: 'eric@example.com', password: 'test-password-123', next: '/' });
+    page = await c.get('/announce');
+    assert.match(page.text, /Send later \(Arizona time\)/);
+    assert.match(page.text, /Send now/);
+    const sent = await c.post('/announce/schedule', {
+      _csrf: csrfFrom(page.text),
+      audience: 'all',
+      subject: 'Friday heads-up',
+      body: 'This will go out later.',
+      send_at_local: '2027-12-03T09:00',
+    });
+    assert.equal(sent.res.status, 302);
+    const loc = sent.res.headers.get('location');
+    assert.equal(loc, '/announce');
+    page = await c.get(loc);
+    assert.match(page.text, /Scheduled/);
+    assert.match(page.text, /Friday heads-up/);
+    assert.match(page.text, /Fri, Dec 3 at 9:00 AM/);
+    assert.match(page.text, /Scheduled announcement|Scheduled for/);
+    const cancelPath = page.text.match(/action="\/announce\/scheduled\/(\d+)\/cancel"/);
+    assert.ok(cancelPath, 'cancel form present');
+    const cancelled = await c.post('/announce/scheduled/' + cancelPath[1] + '/cancel', { _csrf: csrfFrom(page.text) });
+    assert.equal(cancelled.res.status, 302);
+    page = await c.get('/announce');
+    assert.match(page.text, /cancelled/i);
+    assert.doesNotMatch(page.text, /Friday heads-up/);
+  });
+
   it('lets the organizer set a password through a one-time setup link', async () => {
 
     const created = await setupToken.ensureSetupToken({ force: true });

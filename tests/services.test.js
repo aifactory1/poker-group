@@ -381,6 +381,114 @@ describe('services: players, calendar, RSVP, tallies', () => {
     );
   });
 
+  it('schedules an announcement for a future Phoenix time without sending early', async () => {
+    const mike = await svc.getPlayerByEmail('mike@example.com');
+    const dave = await svc.getPlayerByEmail('dave@example.com');
+    const now = new Date('2026-12-01T10:00:00-07:00');
+    const before = await getDb().all("SELECT id FROM job_logs WHERE job_type = 'email'");
+    const beforeIds = new Set(before.map((l) => l.id));
+    const scheduled = await svc.scheduleAnnouncement({
+      audience: 'selected',
+      playerIds: [mike.id, dave.id],
+      subject: 'Scheduled for later',
+      body: 'This should wait until 11.',
+      sendAtLocal: '2026-12-01T11:00',
+      createdBy: 'eric@example.com',
+      now,
+    });
+    assert.equal(scheduled.status, 'pending');
+    assert.equal(scheduled.send_at_local, '2026-12-01T11:00');
+    assert.equal(scheduled.send_at, new Date('2026-12-01T11:00:00-07:00').toISOString());
+    assert.deepEqual(scheduled.playerIds.slice().sort(), [dave.id, mike.id].sort());
+    assert.match(scheduled.sendAtLabel, /Tue, Dec 1 at 11:00 AM/);
+
+    const early = await svc.runScheduledAnnouncementsJob(now);
+    assert.equal(early.sent, 0);
+    const still = await svc.getScheduledAnnouncement(scheduled.id);
+    assert.equal(still.status, 'pending');
+    const logs = await getDb().all("SELECT * FROM job_logs WHERE job_type = 'email'");
+    assert.equal(logs.filter((l) => !beforeIds.has(l.id)).length, 0);
+    const pending = await svc.listScheduledAnnouncements({ status: 'pending' });
+    assert.ok(pending.some((row) => row.id === scheduled.id));
+    await svc.cancelScheduledAnnouncement(scheduled.id);
+  });
+
+  it('rejects a past or invalid scheduled time', async () => {
+    const now = new Date('2026-12-01T10:00:00-07:00');
+    await assert.rejects(
+      () => svc.scheduleAnnouncement({ audience: 'all', subject: 'Too late', body: 'Nope', sendAtLocal: '2026-12-01T09:59', now }),
+      /future date and time/
+    );
+    await assert.rejects(
+      () => svc.scheduleAnnouncement({ audience: 'all', subject: 'Invalid', body: 'Nope', sendAtLocal: 'not-a-date', now }),
+      /valid date and time/
+    );
+    await assert.rejects(
+      () => svc.scheduleAnnouncement({ audience: 'all', subject: 'Invalid day', body: 'Nope', sendAtLocal: '2026-02-31T10:00', now }),
+      /valid date and time/
+    );
+    await assert.rejects(
+      () => svc.scheduleAnnouncement({ audience: 'selected', playerIds: [], subject: 'Nobody', body: 'Nope', sendAtLocal: '2026-12-01T11:00', now }),
+      /Select at least one player/
+    );
+  });
+
+  it('cancels a pending scheduled announcement so it does not send when due', async () => {
+    const now = new Date('2026-12-01T10:00:00-07:00');
+    const scheduled = await svc.scheduleAnnouncement({
+      audience: 'all',
+      subject: 'Please cancel me',
+      body: 'Should never go out.',
+      sendAtLocal: '2026-12-04T11:00',
+      now,
+    });
+    const cancelled = await svc.cancelScheduledAnnouncement(scheduled.id);
+    assert.equal(cancelled.status, 'cancelled');
+    const before = await getDb().all("SELECT id FROM job_logs WHERE job_type = 'email'");
+    const beforeIds = new Set(before.map((l) => l.id));
+    const result = await svc.runScheduledAnnouncementsJob(new Date('2026-12-04T11:05:00-07:00'));
+    assert.equal(result.sent, 0);
+    const row = await svc.getScheduledAnnouncement(scheduled.id);
+    assert.equal(row.status, 'cancelled');
+    const logs = await getDb().all("SELECT * FROM job_logs WHERE job_type = 'email'");
+    const fresh = logs.filter((l) => !beforeIds.has(l.id)).map((l) => JSON.parse(l.payload));
+    assert.ok(!fresh.some((p) => String(p.subject || '').includes('Please cancel me')));
+  });
+
+  it('sends a due scheduled announcement once and records it in announcements', async () => {
+    const mike = await svc.getPlayerByEmail('mike@example.com');
+    const dave = await svc.getPlayerByEmail('dave@example.com');
+    const now = new Date('2026-12-02T08:00:00-07:00');
+    const scheduled = await svc.scheduleAnnouncement({
+      audience: 'selected',
+      playerIds: [mike.id, dave.id],
+      subject: 'Due announcement',
+      body: 'Going out at nine.',
+      sendAtLocal: '2026-12-02T09:00',
+      createdBy: 'eric@example.com',
+      now,
+    });
+    const before = await getDb().all("SELECT id FROM job_logs WHERE job_type = 'email'");
+    const beforeIds = new Set(before.map((l) => l.id));
+    const first = await svc.runScheduledAnnouncementsJob(new Date('2026-12-02T09:00:00-07:00'));
+    assert.equal(first.sent, 1);
+    assert.equal(first.failed, 0);
+    const row = await svc.getScheduledAnnouncement(scheduled.id);
+    assert.equal(row.status, 'sent');
+    assert.equal(row.recipient_count, 2);
+    assert.ok(row.sent_at);
+    const history = await svc.listAnnouncements(5);
+    assert.ok(history.some((a) => a.subject.includes('Due announcement') && a.status === 'sent' && a.recipient_count === 2));
+    const logs = await getDb().all("SELECT * FROM job_logs WHERE job_type = 'email'");
+    const fresh = logs.filter((l) => !beforeIds.has(l.id)).map((l) => JSON.parse(l.payload));
+    assert.deepEqual(fresh.map((p) => p.to).sort(), ['dave@example.com', 'mike@example.com']);
+    assert.ok(fresh.every((p) => p.meta && p.meta.kind === 'announcement'));
+    const second = await svc.runScheduledAnnouncementsJob(new Date('2026-12-02T09:05:00-07:00'));
+    assert.equal(second.sent, 0);
+    const after = await getDb().all("SELECT * FROM job_logs WHERE job_type = 'email'");
+    assert.equal(after.filter((l) => !beforeIds.has(l.id)).length, fresh.length);
+  });
+
   it('does not use a login email as an organizer display name', async () => {
     const fromEmailOnly = await svc.organizerDisplayName({
       email: 'ericwald+pokersite@gmail.com',

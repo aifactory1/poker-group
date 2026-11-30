@@ -46,7 +46,13 @@
       </div>
       <div class="row-actions">
         <button type="submit" class="btn btn-secondary" formaction="/announce/preview">Preview recipients</button>
-        <button type="submit" class="btn btn-primary" formaction="/announce/send">Send</button>
+        <button type="submit" class="btn btn-primary" formaction="/announce/send">Send now</button>
+      </div>
+      <div class="announce-schedule-row">
+        <label class="field compact">Send later (Arizona time)
+          <input type="datetime-local" name="send_at_local" id="announce-send-at" value="<%= sendAtLocal %>" min="<%= scheduleMin %>" step="60" />
+        </label>
+        <button type="submit" class="btn btn-secondary" formaction="/announce/schedule">Schedule</button>
       </div>
     </form>
     <h3>Preview recipients</h3>
@@ -58,6 +64,38 @@
           <li><span>♠</span><span><%= p.name %> · <%= p.email %></span></li>
         <% }) %>
       </ul>
+    <% } %>
+    <% if (scheduled && scheduled.length) { %>
+      <h3>Scheduled</h3>
+      <div style="overflow-x:auto">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">When</th>
+              <th scope="col">Audience</th>
+              <th scope="col">Subject</th>
+              <th scope="col">Recipients</th>
+              <th scope="col">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% scheduled.forEach(function (a) { %>
+              <tr>
+                <td><%= a.sendAtLabel %></td>
+                <td><%= a.audienceLabel %></td>
+                <td><%= a.subject %></td>
+                <td><%= a.count %></td>
+                <td>
+                  <form method="post" action="/announce/scheduled/<%= a.id %>/cancel" onsubmit="return confirm('Cancel this scheduled announcement?');">
+                    <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+                    <button type="submit" class="btn btn-danger btn-sm">Cancel</button>
+                  </form>
+                </td>
+              </tr>
+            <% }) %>
+          </tbody>
+        </table>
+      </div>
     <% } %>
     <% if (history.length) { %>
       <h3>Recent</h3>

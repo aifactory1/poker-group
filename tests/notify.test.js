@@ -42,14 +42,30 @@ function mockFetch(impl) {
   return calls;
 }
 
-function jsonResponse(status, body) {
+function jsonResponse(status, body, headers = {}) {
+  const lower = {};
+  for (const [k, v] of Object.entries(headers || {})) lower[String(k).toLowerCase()] = String(v);
   return {
     ok: status >= 200 && status < 300,
     status,
+    headers: {
+      get(name) {
+        return lower[String(name).toLowerCase()] ?? null;
+      },
+    },
     async text() {
       return JSON.stringify(body);
     },
   };
+}
+
+function resendEnv(extra = {}) {
+  setEnv({
+    EMAIL_PROVIDER: 'resend',
+    RESEND_API_KEY: 're_test_key',
+    EMAIL_FROM: 'Poker Group <rsvp@myfavoritehand.com>',
+    ...extra,
+  });
 }
 
 describe('email templates', () => {
@@ -121,7 +137,15 @@ describe('notify.sendEmail', () => {
   });
   afterEach(() => {
     notify.setFetch();
+    notify.setPaceDelay(0);
+    notify.setRetryDelays([0, 0, 0]);
+    notify.resetPace();
     restoreEnv();
+  });
+  beforeEach(() => {
+    notify.setPaceDelay(0);
+    notify.setRetryDelays([0, 0, 0]);
+    notify.resetPace();
   });
 
   it('logs only by default and does not call fetch', async () => {
@@ -238,6 +262,9 @@ describe('job idempotency and test email', () => {
   });
   afterEach(() => {
     notify.setFetch();
+    notify.setPaceDelay(0);
+    notify.setRetryDelays([0, 0, 0]);
+    notify.resetPace();
     setEnv({});
   });
 
@@ -306,5 +333,164 @@ describe('job idempotency and test email', () => {
     const failed = await notify.sendTestEmail('eric@myfavoritehand.com');
     assert.equal(failed.ok, false);
     assert.match(failed.error, /domain is not verified/);
+  });
+});
+
+describe('Resend pacing, retries, cancel delivery, and cancelled-game skips', () => {
+  before(async () => {
+    stashEnv();
+    notify.setPaceDelay(0);
+    notify.setRetryDelays([0, 0, 0]);
+    notify.resetPace();
+    await openTestDatabase();
+    await seed();
+  });
+  after(async () => {
+    notify.setFetch();
+    notify.setPaceDelay(0);
+    notify.setRetryDelays();
+    notify.resetPace();
+    restoreEnv();
+    await closeTestDatabase();
+  });
+  afterEach(() => {
+    notify.setFetch();
+    notify.setPaceDelay(0);
+    notify.setRetryDelays([0, 0, 0]);
+    notify.resetPace();
+    restoreEnv();
+  });
+
+  it('parses Retry-After as seconds or an HTTP date', () => {
+    assert.equal(notify.parseRetryAfter('2'), 2000);
+    assert.equal(notify.parseRetryAfter('0'), 0);
+    assert.equal(notify.parseRetryAfter(''), null);
+    const future = new Date(Date.now() + 1500).toUTCString();
+    const ms = notify.parseRetryAfter(future);
+    assert.ok(ms != null && ms >= 0 && ms <= 2000);
+  });
+
+  it('retries a 429 up to 3 times with backoff, then marks the email failed', async () => {
+    resendEnv();
+    const calls = mockFetch(() => jsonResponse(429, { message: 'Too Many Requests', statusCode: 429 }));
+    const rec = await notify.sendEmail({ to: 'real.player@gmail.com', subject: 'Hello', text: 'Body' });
+    assert.equal(calls.length, 4);
+    assert.equal(rec.delivered, false);
+    assert.equal(rec.attempts, 4);
+    assert.match(rec.error, /Too Many Requests/);
+    assert.equal(rec.status, 429);
+  });
+
+  it('succeeds after a 429 if a later retry is accepted', async () => {
+    resendEnv();
+    let n = 0;
+    const calls = mockFetch(() => {
+      n += 1;
+      if (n === 1) return jsonResponse(429, { message: 'Too Many Requests' }, { 'Retry-After': '0' });
+      return jsonResponse(200, { id: 'email_after_retry' });
+    });
+    const rec = await notify.sendEmail({ to: 'real.player@gmail.com', subject: 'Hello', text: 'Body' });
+    assert.equal(calls.length, 2);
+    assert.equal(rec.delivered, true);
+    assert.equal(rec.resendId, 'email_after_retry');
+    assert.equal(rec.attempts, 2);
+  });
+
+  it('retries a 503 and does not retry a 403', async () => {
+    resendEnv();
+    let n = 0;
+    mockFetch(() => {
+      n += 1;
+      if (n === 1) return jsonResponse(503, { message: 'try again' });
+      return jsonResponse(200, { id: 'email_after_503' });
+    });
+    const ok = await notify.sendEmail({ to: 'real.player@gmail.com', subject: 'Hi', text: 'Hi' });
+    assert.equal(ok.delivered, true);
+    assert.equal(ok.attempts, 2);
+
+    notify.resetPace();
+    const calls403 = mockFetch(() => jsonResponse(403, { message: 'domain is not verified' }));
+    const bad = await notify.sendEmail({ to: 'other.player@gmail.com', subject: 'Hi', text: 'Hi' });
+    assert.equal(calls403.length, 1);
+    assert.equal(bad.delivered, false);
+    assert.equal(bad.attempts, 1);
+  });
+
+  it('sends to multiple recipients one at a time and delivers every message', async () => {
+    resendEnv();
+    let inFlight = 0;
+    let maxFlight = 0;
+    const calls = mockFetch(async () => {
+      inFlight += 1;
+      if (inFlight > maxFlight) maxFlight = inFlight;
+      await new Promise((r) => setTimeout(r, 5));
+      inFlight -= 1;
+      return jsonResponse(200, { id: 'email_' + calls.length });
+    });
+    const recipients = ['a@gmail.com', 'b@gmail.com', 'c@gmail.com'];
+    const records = [];
+    for (const to of recipients) {
+      records.push(await notify.sendEmail({ to, subject: 'Invite', text: 'RSVP' }));
+    }
+    assert.equal(calls.length, 3);
+    assert.equal(maxFlight, 1);
+    const counts = notify.deliveryCounts(records);
+    assert.equal(counts.sent, 3);
+    assert.equal(counts.failed, 0);
+    assert.equal(notify.formatDelivery(counts), '3 sent');
+  });
+
+  it('sends cancel emails through Resend to every active player, honoring EMAIL_TEST_TO', async () => {
+    resendEnv({ EMAIL_TEST_TO: 'eric.inbox@myfavoritehand.com' });
+    const calls = mockFetch(() => jsonResponse(200, { id: 'cancel_ok' }));
+    const players = await svc.listPlayers({ includeInactive: false });
+    const date = addDaysISO(upcomingMondayOnOrAfter(todayISO()), 28);
+    await svc.ensureGameNight(date);
+    await svc.restoreGame(date);
+    const cancelled = await svc.cancelUpcomingGame(date, { reason: 'Venue fell through', cancelledBy: 'Eric' });
+    assert.equal(cancelled.status, 'cancelled');
+    assert.equal(calls.length, players.length);
+    for (const call of calls) {
+      const body = JSON.parse(call.opts.body);
+      assert.deepEqual(body.to, ['eric.inbox@myfavoritehand.com']);
+      assert.match(body.subject, /\[TEST -> .+\] Poker Group — game cancelled/);
+      assert.match(body.text, /Venue fell through/);
+      assert.match(body.html, /cancelled/i);
+    }
+    assert.equal(cancelled.delivery.sent, players.length);
+    assert.equal(cancelled.delivery.failed, 0);
+    const job = await getDb().get("SELECT * FROM job_logs WHERE job_type = 'cancel_game' ORDER BY id DESC LIMIT 1");
+    assert.equal(JSON.parse(job.payload).sent, players.length);
+    const line = notify.formatLogLine(job);
+    assert.match(line.summary, /cancel_game/);
+    assert.match(line.summary, /sent/);
+    assert.doesNotMatch(line.payload, /<!DOCTYPE html/);
+  });
+
+  it('skips reminder, game-day summary, and auto-cancel when the game is already cancelled', async () => {
+    setEnv({});
+    const game = await svc.nextScheduledGame();
+    assert.ok(game);
+    await svc.cancelUpcomingGame(game.game_date, { reason: 'Need a week off', cancelledBy: 'Eric' });
+
+    const reminder = await svc.runReminderJob(new Date(), { force: true });
+    assert.equal(reminder.ok, false);
+    assert.match(reminder.reason, /already cancelled; no reminder sent/);
+
+    const summaryNow = await svc.runGameDaySummaryJob(new Date(), { force: true });
+    assert.equal(summaryNow.ok, false);
+    assert.match(summaryNow.reason, /already cancelled; no summary sent/);
+
+    const summaryDay = await svc.runGameDaySummaryJob(new Date(game.game_date + 'T09:05:00-07:00'), { force: true });
+    assert.equal(summaryDay.ok, false);
+    assert.match(summaryDay.reason, /already cancelled; no summary sent/);
+
+    const auto = await svc.runAutoCancelJob(new Date(game.game_date + 'T16:05:00-07:00'), { force: true });
+    assert.equal(auto.ok, false);
+    assert.match(auto.reason, /already cancelled; no auto-cancel sent/);
+
+    const later = addDaysISO(game.game_date, 7);
+    const nextMails = await getDb().all("SELECT * FROM job_logs WHERE job_type = 'email'");
+    assert.ok(!nextMails.some((l) => String(l.payload).includes(later) && String(l.payload).includes('"kind": "reminder"')));
   });
 });

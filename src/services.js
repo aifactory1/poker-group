@@ -260,6 +260,15 @@ async function jobRunExists(jobType, gameId) {
   return !!row;
 }
 
+function alreadyOffReason(game, action) {
+  const state = game && game.status === 'skipped' ? 'skipped' : 'cancelled';
+  return 'Game is already ' + state + '; no ' + action + ' sent';
+}
+
+function isOffGame(game) {
+  return !!(game && (game.status === 'cancelled' || game.status === 'skipped'));
+}
+
 async function getGameByDate(iso) {
   return await getDb().get('SELECT * FROM game_nights WHERE game_date = ?', [iso]);
 }
@@ -383,48 +392,54 @@ async function notifyPlayersOfCancellation(game, { reason, cancelledBy } = {}) {
     reason: reason || '',
     cancelledBy: cancelledBy || '',
   });
+  const records = [];
   for (const p of players) {
-    await notify.sendEmail({
+    records.push(await notify.sendEmail({
       to: p.email,
       subject: built.subject,
       text: built.text,
       html: built.html,
       meta: { kind: 'cancel', gameId: game.id, playerId: p.id },
-    });
+    }));
     if (p.phone) {
       await notify.sendSms({ to: p.phone, text: built.text, meta: { kind: 'cancel', playerId: p.id } });
     }
   }
+  const delivery = notify.deliveryCounts(records);
   await notify.log('cancel_game', {
     gameId: game.id,
     game_date: game.game_date,
     reason: reason || null,
     cancelledBy: cancelledBy || null,
     count: players.length,
+    ...delivery,
   });
-  return { count: players.length };
+  return { count: players.length, delivery, records };
 }
 
 async function notifyPlayersOfReinstate(game) {
   const players = await listPlayers({ includeInactive: false });
   const st = await getSettings();
   const fields = gameMailFields(game, st);
+  const records = [];
   for (const p of players) {
     const built = mail.reinstate({ ...fields, ...rsvpChoiceUrls(p) });
-    await notify.sendEmail({
+    records.push(await notify.sendEmail({
       to: p.email,
       subject: built.subject,
       text: built.text,
       html: built.html,
       meta: { kind: 'reinstate', gameId: game.id, playerId: p.id },
-    });
+    }));
   }
+  const delivery = notify.deliveryCounts(records);
   await notify.log('reinstate_game', {
     gameId: game.id,
     game_date: game.game_date,
     count: players.length,
+    ...delivery,
   });
-  return { count: players.length };
+  return { count: players.length, delivery, records };
 }
 
 async function reinstateUpcomingGame(iso) {
@@ -433,7 +448,8 @@ async function reinstateUpcomingGame(iso) {
     throw Object.assign(new Error('This game is not cancelled.'), { status: 400 });
   }
   const restored = await restoreGame(iso);
-  await notifyPlayersOfReinstate(restored);
+  const notified = await notifyPlayersOfReinstate(restored);
+  restored.delivery = notified.delivery;
   return restored;
 }
 
@@ -444,7 +460,8 @@ async function cancelUpcomingGame(iso, { reason, cancelledBy } = {}) {
   }
   const skipReason = (reason && String(reason).trim()) || (cancelledBy ? 'Cancelled by ' + cancelledBy : 'Organizer cancelled');
   const cancelled = await cancelGame(iso, skipReason);
-  await notifyPlayersOfCancellation(cancelled, { reason: String(reason || '').trim(), cancelledBy });
+  const notified = await notifyPlayersOfCancellation(cancelled, { reason: String(reason || '').trim(), cancelledBy });
+  cancelled.delivery = notified.delivery;
   return cancelled;
 }
 
@@ -677,16 +694,18 @@ async function sendAnnouncement({ gameId, audience, subject, body }) {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     [preview.game ? preview.game.id : null, preview.audience, built.subject, body || '', preview.count, 'sent', ts, ts]
   );
+  const records = [];
   for (const p of preview.recipients) {
-    await notify.sendEmail({
+    records.push(await notify.sendEmail({
       to: p.email,
       subject: built.subject,
       text: built.text,
       html: built.html,
       meta: { kind: 'announcement', playerId: p.id, audience: preview.audience },
-    });
+    }));
   }
-  return { ...preview, id: result.lastInsertRowid, status: 'sent' };
+  const delivery = notify.deliveryCounts(records);
+  return { ...preview, id: result.lastInsertRowid, status: 'sent', delivery };
 }
 
 async function listAnnouncements(limit = 20) {
@@ -706,22 +725,26 @@ async function runInviteJob(now = new Date(), opts = {}) {
   const st = await getSettings();
   const fields = gameMailFields(game, st);
   const sent = [];
+  const records = [];
   for (const p of players) {
     const built = mail.invite({ ...fields, ...rsvpChoiceUrls(p) });
-    await notify.sendEmail({
+    records.push(await notify.sendEmail({
       to: p.email,
       subject: built.subject,
       text: built.text,
       html: built.html,
       meta: { kind: 'invite', gameId: game.id, playerId: p.id },
-    });
+    }));
     sent.push(p.email);
   }
-  await notify.log('invite_job', { gameId: game.id, game_date: game.game_date, count: sent.length, forced: !!opts.force });
-  return { ok: true, game, count: sent.length, recipients: sent };
+  const delivery = notify.deliveryCounts(records);
+  await notify.log('invite_job', { gameId: game.id, game_date: game.game_date, count: sent.length, forced: !!opts.force, ...delivery });
+  return { ok: true, game, count: sent.length, recipients: sent, delivery };
 }
 
 async function runReminderJob(now = new Date(), opts = {}) {
+  const facing = await nextPlayerFacingGame(todayISO(now));
+  if (isOffGame(facing)) return { ok: false, reason: alreadyOffReason(facing, 'reminder'), game: facing };
   const game = await nextScheduledGame(todayISO(now));
   if (!game) return { ok: false, reason: 'No upcoming scheduled game' };
   if (!opts.force) {
@@ -735,30 +758,35 @@ async function runReminderJob(now = new Date(), opts = {}) {
   const st = await getSettings();
   const fields = gameMailFields(game, st);
   const publicMessages = publicMessageLines(t);
+  const records = [];
   for (const p of unanswered) {
     const built = mail.reminder({ ...fields, ...rsvpChoiceUrls(p), publicMessages });
-    await notify.sendEmail({
+    records.push(await notify.sendEmail({
       to: p.email,
       subject: built.subject,
       text: built.text,
       html: built.html,
       meta: { kind: 'reminder', gameId: game.id, playerId: p.id },
-    });
+    }));
   }
+  const delivery = notify.deliveryCounts(records);
   await notify.log('reminder_job', {
     gameId: game.id,
     count: unanswered.length,
     publicMessages,
     forced: !!opts.force,
+    ...delivery,
   });
-  return { ok: true, game, count: unanswered.length, recipients: unanswered.map((p) => p.email), publicMessages };
+  return { ok: true, game, count: unanswered.length, recipients: unanswered.map((p) => p.email), publicMessages, delivery };
 }
 
 async function runGameDaySummaryJob(now = new Date(), opts = {}) {
   const today = todayISO(now);
-  const game = await getGameByDate(today) || (weekdayUTC(today) === 1 ? await ensureGameNight(today) : null);
+  let game = await getGameByDate(today) || (weekdayUTC(today) === 1 ? await ensureGameNight(today) : null);
+  if (!game && opts.force) game = await nextPlayerFacingGame(today);
   if (!game) return { ok: false, reason: 'Today is not a game night' };
-  if (game.status !== 'scheduled') return { ok: false, reason: 'Game is already ' + game.status, game };
+  if (isOffGame(game)) return { ok: false, reason: alreadyOffReason(game, 'summary'), game };
+  if (game.status !== 'scheduled') return { ok: false, reason: alreadyOffReason(game, 'summary'), game };
   if (!opts.force) {
     const claimed = await claimJobRun('game_day_summary', game.id, 'sent');
     if (!claimed) return { ok: true, skipped: true, reason: 'Already sent for this game', game, count: 0, publicMessages: [] };
@@ -771,6 +799,7 @@ async function runGameDaySummaryJob(now = new Date(), opts = {}) {
   const fields = gameMailFields(game, st);
   const publicMessages = publicMessageLines(t);
   const coming = comingLines(t);
+  const records = [];
   for (const p of players) {
     const urls = rsvpChoiceUrls(p);
     const built = mail.gameDaySummary({
@@ -781,22 +810,24 @@ async function runGameDaySummaryJob(now = new Date(), opts = {}) {
       coming,
       publicMessages,
     });
-    await notify.sendEmail({
+    records.push(await notify.sendEmail({
       to: p.email,
       subject: built.subject,
       text: built.text,
       html: built.html,
       meta: { kind: 'game_day_summary', gameId: game.id, playerId: p.id },
-    });
+    }));
   }
+  const delivery = notify.deliveryCounts(records);
   await notify.log('game_day_summary_job', {
     gameId: game.id,
     game_date: game.game_date,
     count: players.length,
     publicMessages,
     forced: !!opts.force,
+    ...delivery,
   });
-  return { ok: true, game, count: players.length, publicMessages };
+  return { ok: true, game, count: players.length, publicMessages, delivery };
 }
 
 async function runAutoCancelJob(now = new Date(), opts = {}) {
@@ -805,7 +836,9 @@ async function runAutoCancelJob(now = new Date(), opts = {}) {
   const today = todayISO(now);
   const game = await getGameByDate(today) || (weekdayUTC(today) === 1 ? await ensureGameNight(today) : null);
   if (!game) return { ok: false, reason: 'Today is not a game night' };
-  if (game.status !== 'scheduled') return { ok: false, reason: 'Game is already ' + game.status, game };
+  if (isOffGame(game) || game.status !== 'scheduled') {
+    return { ok: false, reason: alreadyOffReason(game, 'auto-cancel'), game, cancelled: false };
+  }
   const cutoff = phoenixDateTime(game.game_date, st.cutoff_time);
   if (now < cutoff) {
     return { ok: false, reason: 'Cutoff has not been reached', game, cutoff: cutoff.toISOString() };
@@ -836,26 +869,29 @@ async function runAutoCancelJob(now = new Date(), opts = {}) {
     yesPeople: t.yesPeople,
     minimum: st.minimum_yes,
   });
+  const records = [];
   for (const p of players) {
-    await notify.sendEmail({
+    records.push(await notify.sendEmail({
       to: p.email,
       subject: built.subject,
       text: built.text,
       html: built.html,
       meta: { kind: 'auto_cancel', gameId: game.id, playerId: p.id },
-    });
+    }));
     if (p.phone) {
       await notify.sendSms({ to: p.phone, text: built.text, meta: { kind: 'auto_cancel', playerId: p.id } });
     }
   }
+  const delivery = notify.deliveryCounts(records);
   await notify.log('auto_cancel_job', {
     gameId: game.id,
     result: 'cancelled',
     yesPeople: t.yesPeople,
     minimum: st.minimum_yes,
     forced: !!opts.force,
+    ...delivery,
   });
-  return { ok: true, cancelled: true, game: cancelled, tally: t };
+  return { ok: true, cancelled: true, game: cancelled, tally: t, delivery };
 }
 
 

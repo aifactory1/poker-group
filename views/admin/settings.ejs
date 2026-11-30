@@ -81,10 +81,22 @@
     </div>
     <% if (logs.length) { %>
       <h3>Notification log</h3>
-      <div class="sim-box show" role="status"><% logs.forEach(function (l) { %>[<%= l.created_at %>] <%= l.job_type %>
-<%= l.payload %>
-
-<% }) %></div>
+      <ul class="log-list">
+        <% logs.forEach(function (l) { %>
+          <li class="<%= l.failed ? 'failed' : '' %>">
+            <div class="log-line">
+              <span class="log-time"><%= l.time %></span>
+              <span class="log-summary"><%= l.summary %></span>
+            </div>
+            <% if (l.payload) { %>
+              <details>
+                <summary>Details</summary>
+                <pre><%= l.payload %></pre>
+              </details>
+            <% } %>
+          </li>
+        <% }) %>
+      </ul>
     <% } %>
   </div>
 </section>

@@ -26,6 +26,12 @@ function rejectPastGameDate(date) {
   }
 }
 
+function notifiedFlash(prefix, delivery) {
+  const bit = notify.formatDelivery(delivery);
+  if (!bit) return prefix;
+  return prefix + ' ' + bit + '.';
+}
+
 router.use(auth.requireAdmin);
 router.use(auth.requireCsrf);
 
@@ -81,11 +87,11 @@ router.post('/dashboard/cancel', async (req, res) => {
       throw Object.assign(new Error('Past dates cannot be edited.'), { status: 400 });
     }
     const cancelledBy = await svc.organizerDisplayName(req.admin);
-    await svc.cancelUpcomingGame(game.game_date, {
+    const cancelled = await svc.cancelUpcomingGame(game.game_date, {
       reason: req.body.reason,
       cancelledBy,
     });
-    req.flash('ok', 'Game cancelled. Players notified.');
+    req.flash('ok', notifiedFlash('Game cancelled.', cancelled.delivery));
   } catch (err) {
     req.flash('error', err.message);
   }
@@ -101,8 +107,8 @@ router.post('/dashboard/reinstate', async (req, res) => {
     if (String(game.game_date) < todayISO()) {
       throw Object.assign(new Error('Past dates cannot be edited.'), { status: 400 });
     }
-    await svc.reinstateUpcomingGame(game.game_date);
-    req.flash('ok', 'Game reinstated. Players notified.');
+    const restored = await svc.reinstateUpcomingGame(game.game_date);
+    req.flash('ok', notifiedFlash('Game reinstated.', restored.delivery));
   } catch (err) {
     req.flash('error', err.message);
   }
@@ -373,7 +379,7 @@ router.post('/announce/send', async (req, res) => {
       subject: req.body.subject,
       body: req.body.body,
     });
-    req.flash('ok', 'Announcement sent to ' + result.count + '.');
+    req.flash('ok', notifiedFlash('Announcement sent.', result.delivery) || ('Announcement sent to ' + result.count + '.'));
   } catch (err) {
     req.flash('error', err.message);
   }
@@ -386,7 +392,7 @@ router.get('/settings', auth.requireOwner, async (req, res) => {
     nav: 'settings',
     settings: await svc.getSettings(),
     weekdayName,
-    logs: await notify.recentLogs(12),
+    logs: (await notify.recentLogs(12)).map((row) => notify.formatLogLine(row)),
   });
 });
 
@@ -425,15 +431,14 @@ router.post('/settings/job/:kind', auth.requireOwner, async (req, res) => {
     req.flash('error', 'Unknown job.');
     return res.redirect('/settings');
   }
-  if (kind === 'auto-cancel') {
-    if (result.cancelled) req.flash('ok', 'Game auto-cancelled. Players notified.');
-    else if (result.ok && !result.cancelled) req.flash('ok', 'Enough people confirmed. Game stays on.');
-    else req.flash('info', result.reason || 'No action taken.');
-  } else if (result.ok) {
-    const extra = result.count != null ? ' Recipients: ' + result.count + '.' : '';
-    req.flash('ok', 'Ran ' + kind.replace(/-/g, ' ') + ' job.' + extra);
-  } else {
+  if (!result.ok) {
     req.flash('info', result.reason || 'No action taken.');
+  } else if (kind === 'auto-cancel') {
+    if (result.cancelled) req.flash('ok', notifiedFlash('Game auto-cancelled.', result.delivery));
+    else req.flash('ok', 'Enough people confirmed. Game stays on.');
+  } else {
+    const label = kind.replace(/-/g, ' ') + ' job.';
+    req.flash('ok', notifiedFlash(label.charAt(0).toUpperCase() + label.slice(1), result.delivery) || ('Ran ' + label));
   }
   res.redirect('/settings#testing-tools');
 });

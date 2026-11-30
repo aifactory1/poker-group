@@ -498,6 +498,9 @@ describe('HTTP flows', () => {
     process.env.RESEND_API_KEY = 're_test_key';
     process.env.EMAIL_FROM = 'Poker Group <rsvp@myfavoritehand.com>';
     process.env.EMAIL_TEST_TO = 'eric.inbox@myfavoritehand.com';
+    notify.setPaceDelay(0);
+    notify.setRetryDelays([0, 0, 0]);
+    notify.resetPace();
     const calls = [];
     notify.setFetch(async (url, opts) => {
       calls.push({ url, opts });
@@ -508,6 +511,10 @@ describe('HTTP flows', () => {
     assert.equal(failed.res.status, 302);
     page = await c.get('/settings');
     assert.match(page.text, /domain is not verified/);
+    assert.match(page.text, /log-list/);
+    assert.match(page.text, />Details</);
+    assert.match(page.text, /html omitted/);
+    assert.doesNotMatch(page.text, /border-radius:14px/);
     assert.equal(calls.length, 1);
     const body = JSON.parse(calls[0].opts.body);
     assert.deepEqual(body.to, ['eric.inbox@myfavoritehand.com']);

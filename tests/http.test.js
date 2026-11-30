@@ -15,7 +15,7 @@ const assert = require('node:assert/strict');
 const { openDatabase, resetDbHandle } = require('../src/db');
 const { seed } = require('../src/seed');
 const { openTestDatabase, closeTestDatabase } = require('./db-helper');
-const { createApp } = require('../src/app');
+const { createApp, ASSET_VERSION } = require('../src/app');
 const svc = require('../src/services');
 const setupToken = require('../src/setup-token');
 const auth = require('../src/auth');
@@ -115,6 +115,13 @@ describe('HTTP flows', () => {
     assert.equal(dash.res.status, 200);
     assert.match(dash.text, /Next game/);
     assert.match(dash.text, /Yes \(people, incl\. guests\)/);
+    assert.match(dash.text, new RegExp('/static/styles\\.css\\?v=' + ASSET_VERSION));
+    assert.match(dash.text, new RegExp('/static/app\\.js\\?v=' + ASSET_VERSION));
+    const css = await c.get('/static/styles.css');
+    assert.equal(css.res.status, 200);
+    assert.match(css.text, /#whos-table th\.col-center/);
+    assert.match(css.text, /#attendees-table th\.col-center/);
+    assert.match(css.text, /text-align:\s*center\s*!important/);
   });
 
   it('admin can add, edit, and delete a player, and skip a Monday', async () => {

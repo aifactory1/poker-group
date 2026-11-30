@@ -1,5 +1,6 @@
 'use strict';
 
+const fs = require('fs');
 const path = require('path');
 const express = require('express');
 const session = require('express-session');
@@ -9,6 +10,22 @@ const auth = require('./auth');
 const authRoutes = require('./routes/auth');
 const adminRoutes = require('./routes/admin');
 const rsvpRoutes = require('./routes/rsvp');
+
+function computeAssetVersion() {
+  const files = ['styles.css', 'app.js'];
+  let latest = 0;
+  for (const name of files) {
+    try {
+      const st = fs.statSync(path.join(ROOT, 'public', name));
+      latest = Math.max(latest, Math.floor(st.mtimeMs));
+    } catch {
+      // Missing file is fine; fall through to the timestamp below.
+    }
+  }
+  return String(latest || Date.now());
+}
+
+const ASSET_VERSION = computeAssetVersion();
 
 function createApp() {
   const app = express();
@@ -46,6 +63,7 @@ function createApp() {
     res.locals.currentPath = req.path;
     res.locals.isProd = config.nodeEnv === 'production';
     res.locals.testMode = config.testMode;
+    res.locals.assetVersion = ASSET_VERSION;
     res.locals.admin = null;
     res.locals.actor = null;
     res.locals.tempOrganizerBanner = null;
@@ -105,4 +123,4 @@ function createApp() {
   return app;
 }
 
-module.exports = { createApp };
+module.exports = { createApp, computeAssetVersion, ASSET_VERSION };

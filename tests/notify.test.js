@@ -522,3 +522,54 @@ describe('Resend pacing, retries, cancel delivery, and cancelled-game skips', ()
     assert.ok(!nextMails.some((l) => String(l.payload).includes(later) && String(l.payload).includes('"kind": "reminder"')));
   });
 });
+
+describe('notification log pruning', () => {
+  before(async () => {
+    await openTestDatabase();
+  });
+  after(async () => {
+    await closeTestDatabase();
+  });
+  afterEach(() => {
+    notify.resetPruneClock();
+  });
+
+  it('deletes job_logs older than 90 days and keeps newer ones', async () => {
+    const db = getDb();
+    await db.run('DELETE FROM job_logs');
+    const now = new Date('2026-11-30T12:00:00.000Z');
+    const oldAt = new Date(now.getTime() - 91 * 24 * 60 * 60 * 1000).toISOString();
+    const exact = notify.logCutoffIso(now, 90);
+    const recent = new Date(now.getTime() - 89 * 24 * 60 * 60 * 1000).toISOString();
+    await db.run('INSERT INTO job_logs (job_type, payload, created_at) VALUES (?, ?, ?)', ['old', '{}', oldAt]);
+    await db.run('INSERT INTO job_logs (job_type, payload, created_at) VALUES (?, ?, ?)', ['exact', '{}', exact]);
+    await db.run('INSERT INTO job_logs (job_type, payload, created_at) VALUES (?, ?, ?)', ['recent', '{}', recent]);
+    const result = await notify.pruneOldLogs({ force: true, now });
+    assert.equal(result.skipped, false);
+    assert.equal(result.deleted, 1);
+    assert.equal(result.cutoff, exact);
+    const left = await db.all('SELECT job_type FROM job_logs ORDER BY job_type');
+    assert.deepEqual(left.map((r) => r.job_type), ['exact', 'recent']);
+
+    await db.run('INSERT INTO job_logs (job_type, payload, created_at) VALUES (?, ?, ?)', ['old2', '{}', oldAt]);
+    const skipped = await notify.pruneOldLogs({ now });
+    assert.equal(skipped.skipped, true);
+    assert.equal(skipped.deleted, 0);
+    assert.ok(await db.get("SELECT id FROM job_logs WHERE job_type = 'old2'"));
+
+    const forced = await notify.pruneOldLogs({ force: true, now });
+    assert.equal(forced.skipped, false);
+    assert.equal(forced.deleted, 1);
+    assert.equal(await db.get("SELECT id FROM job_logs WHERE job_type = 'old2'"), undefined);
+  });
+
+  it('prunes stale logs when notify.log runs', async () => {
+    const db = getDb();
+    await db.run('DELETE FROM job_logs');
+    const oldAt = new Date(Date.now() - 100 * 24 * 60 * 60 * 1000).toISOString();
+    await db.run('INSERT INTO job_logs (job_type, payload, created_at) VALUES (?, ?, ?)', ['ancient', '{}', oldAt]);
+    await notify.log('keepalive', { ok: true, stub: true });
+    assert.equal(await db.get("SELECT id FROM job_logs WHERE job_type = 'ancient'"), undefined);
+    assert.ok(await db.get("SELECT id FROM job_logs WHERE job_type = 'keepalive'"));
+  });
+});

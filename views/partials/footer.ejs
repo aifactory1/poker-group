@@ -1,6 +1,6 @@
     <footer class="note">Poker Group · Times are America/Phoenix<% if (typeof testMode !== 'undefined' && testMode) { %> · Test site<% } %></footer>
   </div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=<%= typeof assetVersion !== 'undefined' ? assetVersion : '1' %>"></script>
 </body>
 </html>

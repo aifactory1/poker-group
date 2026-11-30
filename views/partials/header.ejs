@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title><%= title ? title + ' — ' : '' %>Poker Group</title>
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/styles.css?v=<%= typeof assetVersion !== 'undefined' ? assetVersion : '1' %>" />
 </head>
 <body<% if (typeof testMode !== 'undefined' && testMode) { %> class="test-mode"<% } %>>
   <% if (typeof testMode !== 'undefined' && testMode) { %>

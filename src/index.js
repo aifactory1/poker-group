@@ -6,6 +6,7 @@ const { seed } = require('./seed');
 const { createApp } = require('./app');
 const jobs = require('./jobs');
 const setupToken = require('./setup-token');
+const notify = require('./notify');
 
 async function main() {
   if (config.nodeEnv === 'production' && !process.env.SESSION_SECRET) {
@@ -13,6 +14,14 @@ async function main() {
   }
   await openDatabase();
   console.log('Database: ' + (isPostgres() ? 'Postgres (DATABASE_URL)' : 'SQLite ' + config.sqlitePath));
+  try {
+    const pruned = await notify.pruneOldLogs({ force: true });
+    if (pruned.deleted) {
+      console.log('Pruned ' + pruned.deleted + ' notification log' + (pruned.deleted === 1 ? '' : 's') + ' older than 90 days.');
+    }
+  } catch (err) {
+    console.error('Could not prune old notification logs:', err && err.message ? err.message : err);
+  }
   const result = await seed();
   if (result.admin.created && result.admin.credentialsPath) {
     console.log('Created organizer login. Credentials: ' + result.admin.credentialsPath);

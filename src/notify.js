@@ -101,6 +101,31 @@ async function withPace(fn) {
   return run;
 }
 
+const LOG_RETENTION_DAYS = 90;
+const PRUNE_EVERY_MS = 24 * 60 * 60 * 1000;
+let lastPruneAt = 0;
+
+function logCutoffIso(now = new Date(), days = LOG_RETENTION_DAYS) {
+  const t = now instanceof Date ? now.getTime() : Date.parse(now);
+  return new Date(t - days * 24 * 60 * 60 * 1000).toISOString();
+}
+
+async function pruneOldLogs({ force = false, now = new Date(), days = LOG_RETENTION_DAYS } = {}) {
+  const t = now instanceof Date ? now.getTime() : Date.parse(now);
+  if (!force && lastPruneAt && t - lastPruneAt < PRUNE_EVERY_MS) {
+    return { skipped: true, deleted: 0 };
+  }
+  const cutoff = logCutoffIso(new Date(t), days);
+  const db = getDb();
+  const res = await db.run('DELETE FROM job_logs WHERE created_at < ?', [cutoff]);
+  lastPruneAt = t;
+  return { skipped: false, deleted: Number(res.changes || 0), cutoff };
+}
+
+function resetPruneClock() {
+  lastPruneAt = 0;
+}
+
 async function log(jobType, payload) {
   const db = getDb();
   const record = {
@@ -116,6 +141,11 @@ async function log(jobType, payload) {
     json,
     nowIso(),
   ]);
+  try {
+    await pruneOldLogs();
+  } catch (err) {
+    console.error('[notify] log prune failed', err && err.message ? err.message : err);
+  }
   return record;
 }
 
@@ -406,6 +436,10 @@ module.exports = {
   sendSms,
   sendTestEmail,
   log,
+  pruneOldLogs,
+  resetPruneClock,
+  logCutoffIso,
+  LOG_RETENTION_DAYS,
   recentLogs,
   setFetch,
   setPaceDelay,

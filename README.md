@@ -64,6 +64,8 @@ See `.env.example`. The important variables:
 
 Times are always America/Phoenix (Arizona does not observe daylight saving).
 
+See [BACKUPS.md](BACKUPS.md) for downloading a copy of the database, nightly server backups, and restore steps.
+
 ## Deploying later (Railway)
 
 This is ready to deploy later; nothing has been purchased or signed up in this phase.

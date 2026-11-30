@@ -41,6 +41,12 @@ class Client {
     this.store(res);
     return { res, text: await res.text() };
   }
+  async getBuffer(path) {
+    const res = await fetch(base + path, { headers: { cookie: this.cookieHeader() }, redirect: 'manual' });
+    this.store(res);
+    const buffer = Buffer.from(await res.arrayBuffer());
+    return { res, buffer };
+  }
   async post(path, data) {
     const body = data instanceof URLSearchParams ? data : new URLSearchParams(data);
     const res = await fetch(base + path, {
@@ -275,6 +281,8 @@ describe('HTTP flows', () => {
     assert.match(header.text, /Cancel this game/);
     const settingsPage = await c.get('/settings');
     assert.match(settingsPage.text, /Testing tools/);
+    assert.match(settingsPage.text, /href="\/settings\/backup"/);
+    assert.match(settingsPage.text, /Download backup/);
     assert.match(settingsPage.text, /Test: run the 4 PM auto-cancel check now/);
     assert.match(settingsPage.text, /Hosts/);
     assert.doesNotMatch(settingsPage.text, /Default venue/);
@@ -456,6 +464,8 @@ describe('HTTP flows', () => {
 
     const settings = await temp.get('/settings');
     assert.equal(settings.res.status, 403);
+    const deniedBackup = await temp.get('/settings/backup');
+    assert.equal(deniedBackup.res.status, 403);
 
     const mike = await svc.getPlayerByEmail('mike@example.com');
     page = await temp.get('/players');
@@ -844,7 +854,39 @@ describe('HTTP flows', () => {
     assert.doesNotMatch(page.text, /Friday heads-up/);
   });
 
-  it('lets the organizer set a password through a one-time setup link', async () => {
+  it('lets the organizer download a SQLite backup and denies everyone else', async () => {
+    const guest = new Client();
+    const denied = await guest.get('/settings/backup');
+    assert.equal(denied.res.status, 302);
+    assert.match(denied.res.headers.get('location') || '', /\/login/);
+
+    const c = new Client();
+    let page = await c.get('/login');
+    await c.post('/login', { _csrf: csrfFrom(page.text), email: 'eric@example.com', password: 'test-password-123', next: '/' });
+    const downloaded = await c.getBuffer('/settings/backup');
+    assert.equal(downloaded.res.status, 200);
+    const disposition = downloaded.res.headers.get('content-disposition') || '';
+    assert.match(disposition, /attachment/);
+    assert.match(disposition, /filename="poker-group-backup-\d{4}-\d{2}-\d{2}-\d{4}\.db"/);
+    assert.equal(downloaded.buffer.slice(0, 15).toString('utf8'), 'SQLite format 3');
+
+    const tmp = path.join(os.tmpdir(), 'poker-dl-' + Date.now() + '.db');
+    fs.writeFileSync(tmp, downloaded.buffer);
+    try {
+      const { DatabaseSync } = require('node:sqlite');
+      const copy = new DatabaseSync(tmp, { readOnly: true });
+      const admin = copy.prepare('SELECT email FROM admin_users WHERE email = ?').get('eric@example.com');
+      assert.ok(admin);
+      const players = copy.prepare('SELECT COUNT(*) AS n FROM players').get();
+      assert.ok(players.n >= 1);
+      copy.close();
+    } finally {
+      fs.unlinkSync(tmp);
+    }
+  });
+
+  it('lets the organizer set a password through a one-time setup link'
+, async () => {
 
     const created = await setupToken.ensureSetupToken({ force: true });
     assert.ok(created.token);

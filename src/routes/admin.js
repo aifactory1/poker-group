@@ -16,6 +16,11 @@ const {
   weekdayUTC,
 } = require('../dates');
 const notify = require('../notify');
+const backup = require('../backup');
+const { getDb } = require('../db');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const { config } = require('../config');
 
 const router = express.Router();
@@ -495,6 +500,33 @@ router.post('/announce/send', async (req, res) => {
   } catch (err) {
     req.flash('error', err.message);
     return res.redirect('/announce?' + announceFormParams(req.body).toString());
+  }
+});
+
+router.get('/settings/backup', auth.requireOwner, async (req, res, next) => {
+  let tmp = null;
+  try {
+    const db = getDb();
+    if (db.dialect !== 'sqlite') {
+      const err = new Error('Database backups are available for the SQLite file on this server.');
+      err.status = 400;
+      throw err;
+    }
+    tmp = path.join(os.tmpdir(), 'poker-group-backup-' + process.pid + '-' + Date.now() + '-' + Math.random().toString(16).slice(2) + '.db');
+    backup.writeSqliteSnapshot(db, tmp);
+    const filename = backup.backupFilename();
+    res.setHeader('Content-Type', 'application/vnd.sqlite3');
+    res.setHeader('Content-Disposition', 'attachment; filename="' + filename + '"');
+    res.sendFile(path.resolve(tmp), (err) => {
+      fs.unlink(tmp, () => {});
+      tmp = null;
+      if (err && !res.headersSent) next(err);
+    });
+  } catch (err) {
+    if (tmp) {
+      try { fs.unlinkSync(tmp); } catch { /* ignore */ }
+    }
+    next(err);
   }
 });
 

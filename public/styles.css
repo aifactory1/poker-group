@@ -444,3 +444,8 @@
       .rsvp-btns { gap: .4rem; }
       .rsvp-btns .btn { flex: 1 1 0; min-width: 5.2rem; padding: .65rem .4rem; }
     }
+
+    .host-picker { margin: .85rem 0 1rem; }
+    .host-picker .field { margin-bottom: .45rem; }
+    #hosts-table { margin-top: .45rem; }
+    #dash-host-form, #host-form { max-width: 36rem; }

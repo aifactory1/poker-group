@@ -49,6 +49,14 @@ const SQLITE_SCHEMA = [
     timezone TEXT NOT NULL,
     default_venue TEXT NOT NULL DEFAULT ''
   )`,
+  `CREATE TABLE IF NOT EXISTS hosts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    address TEXT,
+    phone TEXT,
+    is_default INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  )`,
   `CREATE TABLE IF NOT EXISTS players (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
@@ -67,8 +75,10 @@ const SQLITE_SCHEMA = [
     status TEXT NOT NULL,
     skip_reason TEXT,
     venue TEXT,
+    host_id INTEGER,
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (host_id) REFERENCES hosts(id) ON DELETE SET NULL
   )`,
   `CREATE TABLE IF NOT EXISTS rsvps (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

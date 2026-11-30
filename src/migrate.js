@@ -21,9 +21,19 @@ const GRANTS_SQL = `CREATE TABLE IF NOT EXISTS temp_organizer_grants (
   updated_at TEXT NOT NULL
 )`;
 
+const HOSTS_SQL = `CREATE TABLE IF NOT EXISTS hosts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  address TEXT,
+  phone TEXT,
+  is_default INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+)`;
+
 const ALTERS = [
   { table: 'settings', column: 'default_venue', ddl: "TEXT NOT NULL DEFAULT ''" },
   { table: 'game_nights', column: 'venue', ddl: 'TEXT' },
+  { table: 'game_nights', column: 'host_id', ddl: 'INTEGER' },
   { table: 'rsvps', column: 'set_by_name', ddl: 'TEXT' },
   { table: 'rsvps', column: 'set_by_kind', ddl: 'TEXT' },
   { table: 'admin_users', column: 'role', ddl: "TEXT NOT NULL DEFAULT 'owner'" },
@@ -53,6 +63,25 @@ async function addColumnIfMissing(db, table, column, ddl) {
   return true;
 }
 
+function countValue(row) {
+  if (!row) return 0;
+  const v = row.n != null ? row.n : row.count;
+  return Number(v || 0);
+}
+
+async function seedDefaultHostFromVenue(db) {
+  const existing = await db.get('SELECT COUNT(*) AS n FROM hosts');
+  if (countValue(existing) > 0) return null;
+  const settings = await db.get('SELECT default_venue FROM settings WHERE id = 1');
+  const name = settings && settings.default_venue != null ? String(settings.default_venue).trim() : '';
+  if (!name) return null;
+  const res = await db.run(
+    `INSERT INTO hosts (name, address, phone, is_default, created_at) VALUES (?, ?, ?, ?, ?)`,
+    [name, '', '', 1, new Date().toISOString()]
+  );
+  return res.lastInsertRowid || null;
+}
+
 async function applySchemaUpdates(db) {
   const grantsSql =
     db.dialect === 'postgres'
@@ -64,6 +93,11 @@ async function applySchemaUpdates(db) {
       ? JOB_RUNS_SQL.replace(/INTEGER PRIMARY KEY AUTOINCREMENT/g, 'SERIAL PRIMARY KEY')
       : JOB_RUNS_SQL;
   await db.exec(jobRunsSql);
+  const hostsSql =
+    db.dialect === 'postgres'
+      ? HOSTS_SQL.replace(/INTEGER PRIMARY KEY AUTOINCREMENT/g, 'SERIAL PRIMARY KEY')
+      : HOSTS_SQL;
+  await db.exec(hostsSql);
   for (const a of ALTERS) {
     await addColumnIfMissing(db, a.table, a.column, a.ddl);
   }
@@ -71,6 +105,7 @@ async function applySchemaUpdates(db) {
   if (db.dialect === 'postgres') {
     await db.exec(`UPDATE admin_users SET role = 'owner' WHERE role IS NULL OR role = ''`);
   }
+  await seedDefaultHostFromVenue(db);
 }
 
-module.exports = { applySchemaUpdates, tableColumns };
+module.exports = { applySchemaUpdates, tableColumns, seedDefaultHostFromVenue };

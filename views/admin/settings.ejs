@@ -48,11 +48,80 @@
           <input type="time" name="default_end_time" value="<%= settings.default_end_time %>" />
         </label>
       </div>
-      <label class="field">Default venue
-        <input type="text" name="default_venue" value="<%= settings.default_venue || '' %>" placeholder="e.g. Eric’s house" />
-      </label>
       <div class="row-actions">
         <button type="submit" class="btn btn-primary">Save settings</button>
+      </div>
+    </form>
+    <div class="divider"></div>
+    <h3 id="hosts" tabindex="-1">Hosts</h3>
+    <div style="overflow-x:auto">
+      <table id="hosts-table">
+        <thead>
+          <tr>
+            <th scope="col">Name</th>
+            <th scope="col">Address</th>
+            <th scope="col">Phone</th>
+            <th scope="col">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% if (!hosts || !hosts.length) { %>
+            <tr><td colspan="4" class="empty">No saved hosts yet.</td></tr>
+          <% } %>
+          <% (hosts || []).forEach(function (h) { %>
+            <tr<%= editingHost && editingHost.id === h.id ? ' class="is-editing"' : '' %>>
+              <td>
+                <%= h.name %>
+                <% if (h.is_default) { %><span class="sample-tag">Default</span><% } %>
+              </td>
+              <td><%= h.address || '—' %></td>
+              <td>
+                <% if (h.phone) { %>
+                  <a href="tel:<%= String(h.phone).replace(/[^\d+]/g, '') %>"><%= h.phone %></a>
+                <% } else { %>—<% } %>
+              </td>
+              <td>
+                <div class="row-actions">
+                  <a class="btn btn-secondary btn-sm" href="/settings?editHost=<%= h.id %>#host-form">Edit</a>
+                  <% if (!h.is_default) { %>
+                    <form method="post" action="/settings/hosts/<%= h.id %>/default">
+                      <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+                      <button type="submit" class="btn btn-quiet btn-sm">Make default</button>
+                    </form>
+                  <% } %>
+                  <form method="post" action="/settings/hosts/<%= h.id %>/delete" onsubmit="return confirm('Delete <%= h.name %>?');">
+                    <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+                    <button type="submit" class="btn btn-danger btn-sm">Delete</button>
+                  </form>
+                </div>
+              </td>
+            </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+    <form id="host-form" method="post" action="<%= editingHost ? '/settings/hosts/' + editingHost.id : '/settings/hosts' %>" style="margin-top:1rem">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+      <div class="grid-2">
+        <label class="field">Name
+          <input type="text" name="name" required autocomplete="off" value="<%= editingHost ? editingHost.name : '' %>" placeholder="e.g. Eric’s house" />
+        </label>
+        <label class="field">Phone
+          <input type="tel" name="phone" autocomplete="off" value="<%= editingHost && editingHost.phone ? editingHost.phone : '' %>" />
+        </label>
+      </div>
+      <label class="field">Address
+        <input type="text" name="address" autocomplete="off" value="<%= editingHost && editingHost.address ? editingHost.address : '' %>" />
+      </label>
+      <label class="field" style="display:flex;align-items:flex-start;gap:.6rem">
+        <input type="checkbox" name="is_default" value="1" <%= editingHost && editingHost.is_default ? 'checked' : '' %> style="width:auto;margin-top:.2rem" />
+        <span>Default host</span>
+      </label>
+      <div class="row-actions">
+        <button type="submit" class="btn btn-primary"><%= editingHost ? 'Save host' : 'Add host' %></button>
+        <% if (editingHost) { %>
+          <a class="btn btn-secondary" href="/settings#hosts">Cancel edit</a>
+        <% } %>
       </div>
     </form>
     <div class="divider"></div>

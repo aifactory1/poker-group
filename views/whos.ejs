@@ -12,8 +12,8 @@
       <p>
         <strong>Game:</strong> <%= formatNiceDate(game.game_date) %><br />
         <strong>Time:</strong> <%= formatTime12(game.start_time) %>–<%= formatTime12(game.end_time) %><br />
-        <% if (typeof venue !== 'undefined' && venue) { %>
-          <strong>Where:</strong> <span id="whos-game-venue"><%= venue %></span><br />
+        <% if (typeof location !== 'undefined' && location && location.name) { %>
+          <%- include('partials/game-location', { location: location, idPrefix: 'whos' }) %><br />
         <% } %>
         <% if (game.status === 'cancelled') { %>
           <span class="status-pill cancelled">Cancelled</span>

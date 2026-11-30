@@ -191,11 +191,77 @@ describe('services: players, calendar, RSVP, tallies', () => {
 
     await svc.updateSettings({ default_venue: "Eric's house" });
     const st = await svc.getSettings();
-    assert.equal(svc.effectiveVenue(game, st), "Eric's house");
+    assert.equal(await svc.effectiveVenue(game, st), "Eric's house");
     await svc.ensureGameNight('2027-03-01');
     await svc.updateGameTimes('2027-03-01', '18:00', '22:00', { venue: 'Mike\'s garage' });
     const updated = await svc.getGameByDate('2027-03-01');
-    assert.equal(svc.effectiveVenue(updated, st), "Mike's garage");
+    assert.equal(await svc.effectiveVenue(updated, st), "Mike's garage");
+  });
+
+  it('saves hosts, falls back to the default, and switches a game to another host', async () => {
+    const { seedDefaultHostFromVenue } = require('../src/migrate');
+    await getDb().run('DELETE FROM hosts');
+    await getDb().run('UPDATE game_nights SET host_id = NULL');
+    await svc.updateSettings({ default_venue: "Eric's house" });
+    const seededId = await seedDefaultHostFromVenue(getDb());
+    assert.ok(seededId);
+    let hosts = await svc.listHosts();
+    assert.equal(hosts.length, 1);
+    assert.equal(hosts[0].name, "Eric's house");
+    assert.equal(hosts[0].is_default, true);
+    const again = await seedDefaultHostFromVenue(getDb());
+    assert.equal(again, null);
+    assert.equal((await svc.listHosts()).length, 1);
+
+    const eric = await svc.updateHost(hosts[0].id, {
+      address: '123 Felt St',
+      phone: '480-555-1212',
+      is_default: 1,
+    });
+    assert.equal(eric.address, '123 Felt St');
+    const dave = await svc.createHost({
+      name: "Dave's house",
+      address: '9 Oak Ave',
+      phone: '602-555-0100',
+    });
+    assert.equal(dave.is_default, false);
+    await svc.setDefaultHost(dave.id);
+    assert.equal((await svc.getDefaultHost()).id, dave.id);
+    assert.equal((await svc.getHost(eric.id)).is_default, false);
+
+    const game = await svc.nextScheduledGame();
+    let loc = await svc.resolveLocation(game);
+    assert.equal(loc.name, "Dave's house");
+    assert.equal(loc.address, '9 Oak Ave');
+    assert.equal(loc.source, 'default_host');
+
+    await svc.updateGameTimes(game.game_date, game.start_time, game.end_time, { hostId: eric.id });
+    loc = await svc.resolveLocation(await svc.getGame(game.id));
+    assert.equal(loc.name, "Eric's house");
+    assert.equal(loc.phone, '480-555-1212');
+    assert.equal(loc.telHref, 'tel:+14805551212');
+    assert.equal(loc.source, 'host');
+
+    await svc.updateGameTimes(game.game_date, game.start_time, game.end_time, { hostChoice: 'custom', venue: "Pat's patio" });
+    const customGame = await svc.getGame(game.id);
+    assert.equal(customGame.host_id, null);
+    loc = await svc.resolveLocation(customGame);
+    assert.equal(loc.name, "Pat's patio");
+    assert.equal(loc.source, 'custom');
+
+    await svc.updateGameTimes(game.game_date, game.start_time, game.end_time, { hostChoice: 'default' });
+    loc = await svc.resolveLocation(await svc.getGame(game.id));
+    assert.equal(loc.name, "Dave's house");
+    assert.equal(loc.source, 'default_host');
+
+    await svc.deleteHost(dave.id);
+    assert.equal(await svc.getHost(dave.id), null);
+    loc = await svc.resolveLocation(await svc.getGame(game.id));
+    assert.equal(loc.name, "Eric's house");
+    assert.equal(loc.source, 'default_venue');
+
+    await svc.deleteHost(eric.id);
+    await getDb().run('UPDATE game_nights SET host_id = NULL, venue = NULL');
   });
 
   it('manual cancel notifies (log only), stays player-facing, and can be reinstated', async () => {

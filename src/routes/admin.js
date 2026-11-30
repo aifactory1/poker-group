@@ -40,16 +40,37 @@ router.get('/', async (req, res) => {
   const game = await svc.nextPlayerFacingGame();
   const tally = game ? await svc.tallyForGame(game) : null;
   const settings = await svc.getSettings();
+  const hosts = await svc.listHosts();
+  const location = game ? svc.locationFrom(game, settings, hosts) : svc.locationFrom(null, settings, hosts);
   res.render('admin/dashboard', {
     title: 'Dashboard',
     nav: 'dashboard',
     game,
     tally,
     settings,
-    venue: game ? svc.effectiveVenue(game, settings) : '',
+    hosts,
+    location,
+    hostSelect: game ? svc.hostSelectState(game, hosts) : { selected: '', customVenue: '' },
+    venue: location.name,
     formatNiceDate,
     formatTime12,
   });
+});
+
+router.post('/dashboard/host', async (req, res) => {
+  try {
+    const game = await svc.nextPlayerFacingGame();
+    if (!game) throw Object.assign(new Error('There is no upcoming game to update.'), { status: 400 });
+    rejectPastGameDate(game.game_date);
+    await svc.updateGameTimes(game.game_date, game.start_time, game.end_time, {
+      hostChoice: req.body.host_id,
+      venue: req.body.venue,
+    });
+    req.flash('ok', 'Host updated.');
+  } catch (err) {
+    req.flash('error', err.message);
+  }
+  res.redirect('/#game');
 });
 
 router.post('/dashboard/rsvp/:playerId', async (req, res, next) => {
@@ -260,6 +281,7 @@ router.get('/calendar', async (req, res) => {
     });
   }
   const settings = await svc.getSettings();
+  const hosts = await svc.listHosts();
   const upcoming = await svc.upcomingList(8);
   const prev = month === 1 ? { year: year - 1, month: 12 } : { year, month: month - 1 };
   const next = month === 12 ? { year: year + 1, month: 1 } : { year, month: month + 1 };
@@ -276,6 +298,9 @@ router.get('/calendar', async (req, res) => {
     selectedGame,
     selectedHoliday,
     settings,
+    hosts,
+    location: selectedGame ? svc.locationFrom(selectedGame, settings, hosts) : svc.locationFrom(null, settings, hosts),
+    hostSelect: selectedGame ? svc.hostSelectState(selectedGame, hosts) : { selected: '', customVenue: '' },
     upcoming,
     formatNiceDate,
     formatTime12,
@@ -321,8 +346,11 @@ router.post('/calendar/times', async (req, res) => {
   try {
     if (date && req.body.night_start && req.body.night_end) {
       rejectPastGameDate(date);
-      await svc.updateGameTimes(date, req.body.night_start, req.body.night_end, { venue: req.body.venue });
-      req.flash('ok', 'Time and venue updated for ' + formatNiceDate(date) + '.');
+      await svc.updateGameTimes(date, req.body.night_start, req.body.night_end, {
+        hostChoice: req.body.host_id,
+        venue: req.body.venue,
+      });
+      req.flash('ok', 'Time and host updated for ' + formatNiceDate(date) + '.');
     } else if (req.body.default_start_time && req.body.default_end_time) {
       if (!req.actor || !req.actor.isOwner) {
         throw Object.assign(new Error('Only the main organizer can change the default game times.'), { status: 403 });
@@ -337,7 +365,8 @@ router.post('/calendar/times', async (req, res) => {
   } catch (err) {
     req.flash('error', err.message);
   }
-  const q = '/calendar?year=' + year + '&month=' + month + '#calendar';
+  const hash = date ? '#cal-details' : '#calendar';
+  const q = '/calendar?year=' + year + '&month=' + month + (date ? '&date=' + encodeURIComponent(date) : '') + hash;
   res.redirect(q);
 });
 
@@ -387,10 +416,15 @@ router.post('/announce/send', async (req, res) => {
 });
 
 router.get('/settings', auth.requireOwner, async (req, res) => {
+  const hosts = await svc.listHosts();
+  const editId = Number(req.query.editHost);
+  const editingHost = editId ? hosts.find((h) => h.id === editId) || null : null;
   res.render('admin/settings', {
     title: 'Settings',
     nav: 'settings',
     settings: await svc.getSettings(),
+    hosts,
+    editingHost,
     weekdayName,
     logs: (await notify.recentLogs(12)).map((row) => notify.formatLogLine(row)),
   });
@@ -409,7 +443,6 @@ router.post('/settings', auth.requireOwner, async (req, res) => {
       minimum_yes: req.body.minimum_yes,
       default_start_time: req.body.default_start_time,
       default_end_time: req.body.default_end_time,
-      default_venue: req.body.default_venue,
       applyTimesToFuture: true,
     });
     req.flash('ok', 'Settings saved.');
@@ -417,6 +450,56 @@ router.post('/settings', auth.requireOwner, async (req, res) => {
     req.flash('error', err.message);
   }
   res.redirect('/settings');
+});
+
+router.post('/settings/hosts', auth.requireOwner, async (req, res) => {
+  try {
+    await svc.createHost({
+      name: req.body.name,
+      address: req.body.address,
+      phone: req.body.phone,
+      is_default: req.body.is_default === '1' || req.body.is_default === 'on',
+    });
+    req.flash('ok', 'Host saved.');
+  } catch (err) {
+    req.flash('error', err.message);
+  }
+  res.redirect('/settings#hosts');
+});
+
+router.post('/settings/hosts/:id', auth.requireOwner, async (req, res) => {
+  try {
+    await svc.updateHost(req.params.id, {
+      name: req.body.name,
+      address: req.body.address,
+      phone: req.body.phone,
+      is_default: req.body.is_default === '1' || req.body.is_default === 'on',
+    });
+    req.flash('ok', 'Host updated.');
+  } catch (err) {
+    req.flash('error', err.message);
+  }
+  res.redirect('/settings#hosts');
+});
+
+router.post('/settings/hosts/:id/default', auth.requireOwner, async (req, res) => {
+  try {
+    await svc.setDefaultHost(req.params.id);
+    req.flash('ok', 'Default host updated.');
+  } catch (err) {
+    req.flash('error', err.message);
+  }
+  res.redirect('/settings#hosts');
+});
+
+router.post('/settings/hosts/:id/delete', auth.requireOwner, async (req, res) => {
+  try {
+    await svc.deleteHost(req.params.id);
+    req.flash('ok', 'Host deleted.');
+  } catch (err) {
+    req.flash('error', err.message);
+  }
+  res.redirect('/settings#hosts');
 });
 
 router.post('/settings/job/:kind', auth.requireOwner, async (req, res) => {

@@ -14,8 +14,8 @@
       <div id="rsvp-game-line">
         <p id="rsvp-game-date" style="margin:.25rem 0"><strong>Game:</strong> <%= formatNiceDate(game.game_date) %></p>
         <p id="rsvp-game-time" style="margin:.25rem 0"><strong>Time:</strong> <%= formatTime12(game.start_time) %>–<%= formatTime12(game.end_time) %></p>
-        <% if (typeof venue !== 'undefined' && venue) { %>
-          <p id="rsvp-game-venue" style="margin:.25rem 0"><strong>Where:</strong> <%= venue %></p>
+        <% if (typeof location !== 'undefined' && location && location.name) { %>
+          <p id="rsvp-game-venue" style="margin:.25rem 0"><%- include('partials/game-location', { location: location, idPrefix: 'rsvp' }) %></p>
         <% } %>
       </div>
       <% if (game.status === 'cancelled') { %>

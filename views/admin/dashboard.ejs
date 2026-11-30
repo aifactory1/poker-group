@@ -8,13 +8,22 @@
       <p id="dash-game-summary">
         <strong>Game:</strong> <%= formatNiceDate(game.game_date) %><br />
         <strong>Time:</strong> <%= formatTime12(game.start_time) %>–<%= formatTime12(game.end_time) %><br />
-        <strong>Where:</strong>
-        <% if (typeof venue !== 'undefined' && venue) { %>
-          <span id="dash-game-venue"><%= venue %></span>
+        <% if (typeof location !== 'undefined' && location && location.name) { %>
+          <%- include('../partials/game-location', { location: location, idPrefix: 'dash' }) %>
         <% } else { %>
-          <span id="dash-game-venue" class="muted">Not set (<a href="/settings">set in Settings</a>)</span>
+          <strong>Where:</strong>
+          <span id="dash-game-venue" class="muted">Not set<% if (typeof actor !== 'undefined' && actor && actor.isOwner) { %> (<a href="/settings#hosts">add a host in Settings</a>)<% } %></span>
         <% } %>
       </p>
+      <% if (game.status !== 'cancelled') { %>
+      <form method="post" action="/dashboard/host" id="dash-host-form" class="host-picker">
+        <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+        <%- include('../partials/host-picker', { hosts: hosts, hostSelect: hostSelect, prefix: 'dash' }) %>
+        <div class="row-actions">
+          <button type="submit" class="btn btn-secondary btn-sm">Save host</button>
+        </div>
+      </form>
+      <% } %>
       <% if (game.status === 'cancelled') { %>
         <p>
           <span class="status-pill cancelled">Cancelled</span>

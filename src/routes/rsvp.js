@@ -38,7 +38,8 @@ router.get('/rsvp/:token', loadRsvpContext, async (req, res) => {
     formatNiceDate,
     formatTime12,
     settings: await svc.getSettings(),
-    venue: req.game ? svc.effectiveVenue(req.game, await svc.getSettings()) : '',
+    location: req.game ? await svc.resolveLocation(req.game) : svc.locationFrom(null, null, []),
+    venue: req.game ? await svc.effectiveVenue(req.game) : '',
     saved: req.query.saved === '1',
   });
 });
@@ -97,6 +98,7 @@ router.get('/rsvp/:token/whos', loadRsvpContext, async (req, res) => {
       formatNiceDate,
       formatTime12,
       settings: await svc.getSettings(),
+      location: svc.locationFrom(null, null, []),
       venue: '',
     });
   }
@@ -111,7 +113,8 @@ router.get('/rsvp/:token/whos', loadRsvpContext, async (req, res) => {
     formatNiceDate,
     formatTime12,
     settings: await svc.getSettings(),
-    venue: svc.effectiveVenue(req.game, await svc.getSettings()),
+    location: await svc.resolveLocation(req.game),
+    venue: await svc.effectiveVenue(req.game),
   });
 });
 

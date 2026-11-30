@@ -1,0 +1,17 @@
+<% var sel = typeof hostSelect !== 'undefined' && hostSelect ? hostSelect : { selected: '', customVenue: '' }; %>
+<% var hostList = typeof hosts !== 'undefined' && hosts ? hosts : []; %>
+<% var wrapId = prefix + '-custom-wrap'; %>
+<label class="field">Host
+  <select name="host_id" id="<%= prefix %>-host-id" data-host-select data-host-custom="<%= wrapId %>" aria-label="Host">
+    <% if (!hostList.length && sel.selected !== 'custom') { %>
+      <option value="" <%= !sel.selected ? 'selected' : '' %>>Not set</option>
+    <% } %>
+    <% hostList.forEach(function (h) { %>
+      <option value="<%= h.id %>" <%= String(sel.selected) === String(h.id) ? 'selected' : '' %>><%= h.name %><%= h.is_default ? ' (default)' : '' %></option>
+    <% }) %>
+    <option value="custom" <%= sel.selected === 'custom' ? 'selected' : '' %>>Custom…</option>
+  </select>
+</label>
+<label class="field" id="<%= wrapId %>"<%= sel.selected === 'custom' ? '' : ' hidden' %>>Custom location
+  <input type="text" name="venue" value="<%= sel.customVenue || '' %>" placeholder="Address or place" />
+</label>

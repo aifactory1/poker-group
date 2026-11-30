@@ -76,6 +76,8 @@ describe('email templates', () => {
       startLabel: '7:30 PM',
       endLabel: '10:00 PM',
       venue: "Eric's house",
+      address: '123 Felt St',
+      phone: '480-555-1212',
       rsvpUrl: 'https://rsvp.example/rsvp/tok',
       yesUrl: 'https://rsvp.example/rsvp/tok?choice=yes',
       noUrl: 'https://rsvp.example/rsvp/tok?choice=no',
@@ -84,12 +86,17 @@ describe('email templates', () => {
     assert.match(built.subject, /you're invited for Monday, November 30, 2026/);
     assert.match(built.text, /7:30 PM–10:00 PM/);
     assert.match(built.text, /Where: Eric's house/);
+    assert.match(built.text, /123 Felt St/);
+    assert.match(built.text, /Phone: 480-555-1212/);
     assert.match(built.text, /Yes: https:\/\/rsvp\.example\/rsvp\/tok\?choice=yes/);
     assert.match(built.html, /choice=yes/);
     assert.match(built.html, />Yes</);
     assert.match(built.html, />No</);
     assert.match(built.html, />Maybe</);
     assert.match(built.html, /<strong>Where: Eric&#39;s house<\/strong>/);
+    assert.match(built.html, /123 Felt St/);
+    assert.match(built.html, /href="tel:\+14805551212"/);
+    assert.match(built.html, />480-555-1212</);
     const withoutVenue = mail.invite({
       groupName: 'Poker Group',
       dateLabel: 'Monday, November 30, 2026',
@@ -108,13 +115,17 @@ describe('email templates', () => {
       startLabel: '7:30 PM',
       endLabel: '10:00 PM',
       venue: "Eric's house",
+      address: '123 Felt St',
+      phone: '480-555-1212',
       publicMessages: ['Mike: Bringing chips'],
       yesUrl: 'https://x/y?choice=yes',
       noUrl: 'https://x/y?choice=no',
       maybeUrl: 'https://x/y?choice=maybe',
     });
     assert.match(reminder.text, /Where: Eric's house/);
+    assert.match(reminder.text, /Phone: 480-555-1212/);
     assert.match(reminder.html, /<strong>Where: Eric&#39;s house<\/strong>/);
+    assert.match(reminder.html, /href="tel:\+14805551212"/);
     assert.match(reminder.text, /Bringing chips/);
     assert.match(reminder.html, /Bringing chips/);
     const summary = mail.gameDaySummary({
@@ -123,6 +134,8 @@ describe('email templates', () => {
       startLabel: '7:30 PM',
       endLabel: '10:00 PM',
       venue: "Eric's house",
+      address: '123 Felt St',
+      phone: '480-555-1212',
       yesPeople: 6,
       minimum: 5,
       coming: ['Eric', 'Mike +1'],
@@ -130,7 +143,9 @@ describe('email templates', () => {
       whosUrl: 'https://x/y/whos',
     });
     assert.match(summary.text, /Where: Eric's house/);
+    assert.match(summary.text, /123 Felt St/);
     assert.match(summary.html, /<strong>Where: Eric&#39;s house<\/strong>/);
+    assert.match(summary.html, /href="tel:\+14805551212"/);
     assert.match(summary.text, /Who's in/);
     assert.match(summary.text, /Mike \+1/);
     assert.match(summary.html, /Bringing chips/);

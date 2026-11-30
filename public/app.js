@@ -389,6 +389,14 @@
     }, true);
   })();
 
+  document.querySelectorAll('[data-host-select]').forEach(function (sel) {
+    var wrap = document.getElementById(sel.getAttribute('data-host-custom'));
+    if (!wrap) return;
+    function sync() { wrap.hidden = sel.value !== 'custom'; }
+    sel.addEventListener('change', sync);
+    sync();
+  });
+
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', restoreScroll);
   } else {

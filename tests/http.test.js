@@ -244,7 +244,7 @@ describe('HTTP flows', () => {
     assert.doesNotMatch(header.text, /<th class="col-center" scope="col">Player</);
     assert.doesNotMatch(header.text, /<th class="col-center" scope="col">Message</);
     assert.match(header.text, /id="dash-game-venue"/);
-    assert.match(header.text, /Not set \(<a href="\/settings">set in Settings<\/a>\)/);
+    assert.match(header.text, /Not set \(<a href="\/settings#hosts">add a host in Settings<\/a>\)/);
 
     const players = await c.get('/players');
     assert.doesNotMatch(players.text, />New link</);
@@ -264,7 +264,8 @@ describe('HTTP flows', () => {
     const settingsPage = await c.get('/settings');
     assert.match(settingsPage.text, /Testing tools/);
     assert.match(settingsPage.text, /Test: run the 4 PM auto-cancel check now/);
-    assert.match(settingsPage.text, /Default venue/);
+    assert.match(settingsPage.text, /Hosts/);
+    assert.doesNotMatch(settingsPage.text, /Default venue/);
 
     const cal = await c.get('/calendar?year=2026&month=9');
     assert.equal(cal.res.status, 200);
@@ -314,12 +315,24 @@ describe('HTTP flows', () => {
       minimum_yes: '5',
       default_start_time: '19:00',
       default_end_time: '22:00',
-      default_venue: "Eric's house",
     });
+
+    page = await c.get('/settings');
+    const addedHost = await c.post('/settings/hosts', {
+      _csrf: csrfFrom(page.text),
+      name: "Eric's house",
+      address: '123 Felt St',
+      phone: '480-555-1212',
+      is_default: '1',
+    });
+    assert.equal(addedHost.res.status, 302);
 
     const sam = await svc.getPlayerByEmail('sam@example.com');
     page = await c.get('/');
     assert.match(page.text, /Eric&#39;s house|Eric's house/);
+    assert.match(page.text, /123 Felt St/);
+    assert.match(page.text, /480-555-1212/);
+    assert.match(page.text, /tel:\+14805551212/);
     assert.match(page.text, /Where:/);
     assert.doesNotMatch(page.text, /Not set/);
     assert.match(page.text, /<th scope="col">Player</);
@@ -366,11 +379,16 @@ describe('HTTP flows', () => {
     assert.match(rsvp.text, /id="rsvp-game-venue"/);
     assert.match(rsvp.text, /Where:/);
     assert.match(rsvp.text, /Eric&#39;s house|Eric's house/);
+    assert.match(rsvp.text, /123 Felt St/);
+    assert.match(rsvp.text, /href="tel:\+14805551212"/);
+    assert.match(rsvp.text, /480-555-1212/);
     const whos = await guest.get('/rsvp/' + token + '/whos');
     assert.match(whos.text, /Cancelled/);
     assert.match(whos.text, /Where:/);
     assert.match(whos.text, /id="whos-game-venue"/);
     assert.match(whos.text, /Eric&#39;s house|Eric's house/);
+    assert.match(whos.text, /123 Felt St/);
+    assert.match(whos.text, /href="tel:\+14805551212"/);
     assert.match(whos.text, /<th class="col-center" scope="col">Status</);
     assert.match(whos.text, /<th class="col-center" scope="col">Coming</);
     assert.match(whos.text, /class="rsvp-cell-text is-/);
@@ -447,6 +465,47 @@ describe('HTTP flows', () => {
     assert.match(page.text, /RSVP updated/);
     assert.doesNotMatch(page.text, /set by /);
 
+    const deniedHost = await temp.post('/settings/hosts', {
+      _csrf: csrfFrom(page.text),
+      name: "Dave's house",
+      address: '9 Oak',
+      phone: '602-555-0100',
+      is_default: '1',
+    });
+    assert.equal(deniedHost.res.status, 403);
+
+    let ericHost = (await svc.listHosts()).find((h) => h.name === "Eric's house");
+    if (!ericHost) {
+      ericHost = await svc.createHost({
+        name: "Eric's house",
+        address: '123 Felt St',
+        phone: '480-555-1212',
+        is_default: 1,
+      });
+    }
+    const daveHost = await svc.createHost({
+      name: "Dave's house",
+      address: '9 Oak Ave',
+      phone: '602-555-0100',
+    });
+    page = await temp.get('/');
+    const switched = await temp.post('/dashboard/host', {
+      _csrf: csrfFrom(page.text),
+      host_id: String(daveHost.id),
+    });
+    assert.equal(switched.res.status, 302);
+    const facing = await svc.nextPlayerFacingGame();
+    assert.equal(Number(facing.host_id), daveHost.id);
+    page = await temp.get('/');
+    assert.match(page.text, /Dave&#39;s house|Dave's house/);
+    assert.match(page.text, /9 Oak Ave/);
+    assert.match(page.text, /tel:\+16025550100/);
+    const guestWhos = new Client();
+    const samToken = sam.rsvp_token;
+    const playerPage = await guestWhos.get('/rsvp/' + samToken);
+    assert.match(playerPage.text, /Dave&#39;s house|Dave's house/);
+    assert.match(playerPage.text, /href="tel:\+16025550100"/);
+
     const cancel = await temp.post('/dashboard/cancel', { _csrf: csrfFrom(page.text), reason: 'Need a new venue' });
     assert.equal(cancel.res.status, 302);
     page = await temp.get('/');
@@ -463,10 +522,13 @@ describe('HTTP flows', () => {
       month: Number(m),
       night_start: '18:30',
       night_end: '22:30',
-      venue: "Dave's house",
+      host_id: 'custom',
+      venue: "Pat's patio",
     });
     assert.equal(times.res.status, 302);
-    assert.equal((await svc.getGameByDate(game.game_date)).venue, "Dave's house");
+    const afterTimes = await svc.getGameByDate(game.game_date);
+    assert.equal(afterTimes.venue, "Pat's patio");
+    assert.equal(afterTimes.host_id, null);
 
     page = await owner.get('/players');
     const grantRow = (await svc.listGrants()).find((g) => g.player_name === 'Dave' && (g.status === 'active' || g.status === 'upcoming'));

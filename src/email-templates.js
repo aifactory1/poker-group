@@ -44,20 +44,44 @@ function rsvpTextLinks(urls) {
   );
 }
 
-function detailsText({ dateLabel, timeLabel, venue }) {
+function telHref(phone) {
+  const raw = String(phone || '').trim();
+  if (!raw) return '';
+  let digits = raw.replace(/[^\d+]/g, '');
+  if (digits.startsWith('00')) digits = '+' + digits.slice(2);
+  const n = digits.replace(/\D/g, '');
+  if (n.length < 7) return '';
+  if (!digits.startsWith('+') && n.length === 10) digits = '+1' + n;
+  else if (!digits.startsWith('+') && n.length === 11 && n.startsWith('1')) digits = '+' + n;
+  else if (!digits.startsWith('+')) digits = n;
+  return 'tel:' + digits;
+}
+
+function detailsText({ dateLabel, timeLabel, venue, address, phone }) {
   let out = '';
   if (dateLabel) out += dateLabel + '\n';
   if (timeLabel) out += timeLabel + '\n';
   if (venue) out += 'Where: ' + venue + '\n';
+  if (address) out += address + '\n';
+  if (phone) out += 'Phone: ' + phone + '\n';
   return out;
 }
 
-function detailsHtml({ dateLabel, timeLabel, venue }) {
+function detailsHtml({ dateLabel, timeLabel, venue, address, phone }) {
   const rows = [];
   if (dateLabel) rows.push(escapeHtml(dateLabel));
   if (timeLabel) rows.push(escapeHtml(timeLabel));
   if (venue) {
     rows.push('<strong>Where: ' + escapeHtml(venue) + '</strong>');
+  }
+  if (address) rows.push(escapeHtml(address));
+  if (phone) {
+    const href = telHref(phone);
+    rows.push(
+      href
+        ? '<a href="' + escapeHtml(href) + '" style="color:#0f5c38;font-weight:600;">' + escapeHtml(phone) + '</a>'
+        : escapeHtml(phone)
+    );
   }
   if (!rows.length) return '';
   return (
@@ -65,6 +89,16 @@ function detailsHtml({ dateLabel, timeLabel, venue }) {
     rows.join('<br>\n') +
     '</p>'
   );
+}
+
+function detailsFrom(data, timeLabel) {
+  return {
+    dateLabel: data.dateLabel,
+    timeLabel,
+    venue: data.venue,
+    address: data.address,
+    phone: data.phone,
+  };
 }
 
 function messagesText(lines) {
@@ -136,14 +170,14 @@ function invite(data) {
   const timeLabel = timeRange(data.startLabel, data.endLabel);
   const text =
     'You\'re invited to ' + group + '.\n\n' +
-    detailsText({ dateLabel: data.dateLabel, timeLabel, venue: data.venue }) +
+    detailsText(detailsFrom(data, timeLabel)) +
     '\n' + rsvpTextLinks(data);
   const html = wrap({
     title: subject,
     preheader: 'RSVP for ' + data.dateLabel,
     bodyHtml:
       heading('You\'re invited') +
-      detailsHtml({ dateLabel: data.dateLabel, timeLabel, venue: data.venue }) +
+      detailsHtml(detailsFrom(data, timeLabel)) +
       rsvpButtons(data),
   });
   return { subject, text, html };
@@ -155,7 +189,7 @@ function reminder(data) {
   const timeLabel = timeRange(data.startLabel, data.endLabel);
   const text =
     'We have not heard from you yet.\n\n' +
-    detailsText({ dateLabel: data.dateLabel, timeLabel, venue: data.venue }) +
+    detailsText(detailsFrom(data, timeLabel)) +
     messagesText(data.publicMessages) +
     '\n' + rsvpTextLinks(data);
   const html = wrap({
@@ -163,7 +197,7 @@ function reminder(data) {
     preheader: 'Please RSVP for ' + data.dateLabel,
     bodyHtml:
       heading('A reminder to RSVP') +
-      detailsHtml({ dateLabel: data.dateLabel, timeLabel, venue: data.venue }) +
+      detailsHtml(detailsFrom(data, timeLabel)) +
       messagesHtml(data.publicMessages) +
       rsvpButtons(data),
   });
@@ -181,7 +215,7 @@ function gameDaySummary(data) {
     (data.minimum != null ? ' (need ' + data.minimum + ')' : '');
   const whoText = coming.length ? '\nWho\'s in:\n' + coming.join('\n') + '\n' : '';
   const text =
-    detailsText({ dateLabel: data.dateLabel, timeLabel, venue: data.venue }) +
+    detailsText(detailsFrom(data, timeLabel)) +
     confirmed + '\n' +
     whoText +
     messagesText(data.publicMessages) +
@@ -197,7 +231,7 @@ function gameDaySummary(data) {
     preheader: confirmed,
     bodyHtml:
       heading('Today\'s game') +
-      detailsHtml({ dateLabel: data.dateLabel, timeLabel, venue: data.venue }) +
+      detailsHtml(detailsFrom(data, timeLabel)) +
       para(confirmed) +
       whoHtml +
       messagesHtml(data.publicMessages) +
@@ -246,14 +280,14 @@ function reinstate(data) {
   const timeLabel = timeRange(data.startLabel, data.endLabel);
   const text =
     'The ' + data.dateLabel + ' game is on again.\n\n' +
-    detailsText({ dateLabel: data.dateLabel, timeLabel, venue: data.venue }) +
+    detailsText(detailsFrom(data, timeLabel)) +
     '\n' + rsvpTextLinks(data);
   const html = wrap({
     title: subject,
     preheader: 'The ' + data.dateLabel + ' game is on again',
     bodyHtml:
       heading('Game is on') +
-      detailsHtml({ dateLabel: data.dateLabel, timeLabel, venue: data.venue }) +
+      detailsHtml(detailsFrom(data, timeLabel)) +
       rsvpButtons(data),
   });
   return { subject, text, html };
@@ -264,7 +298,7 @@ function announcement(data) {
   const subject = data.subject || group + ' update';
   const timeLabel = timeRange(data.startLabel, data.endLabel);
   const gameLine = data.dateLabel
-    ? detailsText({ dateLabel: data.dateLabel, timeLabel, venue: data.venue }) + '\n'
+    ? detailsText(detailsFrom(data, timeLabel)) + '\n'
     : '';
   const text = gameLine + String(data.body || '') + (data.body && !String(data.body).endsWith('\n') ? '\n' : '');
   const html = wrap({
@@ -272,7 +306,7 @@ function announcement(data) {
     preheader: String(data.body || subject).replace(/\s+/g, ' ').slice(0, 90),
     bodyHtml:
       heading(subject) +
-      (data.dateLabel ? detailsHtml({ dateLabel: data.dateLabel, timeLabel, venue: data.venue }) : '') +
+      (data.dateLabel ? detailsHtml(detailsFrom(data, timeLabel)) : '') +
       para(data.body || ''),
   });
   return { subject, text, html };

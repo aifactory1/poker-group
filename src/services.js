@@ -232,13 +232,17 @@ function comingLines(tally) {
     .map((r) => (Number(r.coming) > 1 ? r.player.name + ' +' + (Number(r.coming) - 1) : r.player.name));
 }
 
-function gameMailFields(game, settings) {
+async function gameMailFields(game, settings) {
+  const st = settings || await getSettings();
+  const location = await resolveLocation(game, st);
   return {
-    groupName: settings.group_name,
+    groupName: st.group_name,
     dateLabel: formatNiceDate(game.game_date),
     startLabel: formatTime12(game.start_time),
     endLabel: formatTime12(game.end_time),
-    venue: effectiveVenue(game, settings),
+    venue: location.name,
+    address: location.address,
+    phone: location.phone,
   };
 }
 
@@ -344,21 +348,195 @@ async function cancelGame(iso, reason) {
   return await getGame(game.id);
 }
 
-async function updateGameTimes(iso, startTime, endTime, { venue } = {}) {
+async function updateGameTimes(iso, startTime, endTime, opts = {}) {
   const game = await ensureGameNight(iso);
-  const nextVenue = venue === undefined ? game.venue : (String(venue || '').trim() || null);
+  const nextStart = startTime || game.start_time;
+  const nextEnd = endTime || game.end_time;
+  let nextHostId = game.host_id == null ? null : Number(game.host_id);
+  let nextVenue = game.venue;
+  if (opts.hostId !== undefined || opts.venue !== undefined || opts.hostChoice !== undefined) {
+    const picked = await parseHostChoice(opts);
+    nextHostId = picked.hostId;
+    nextVenue = picked.venue;
+  }
   await getDb().run(
-    `UPDATE game_nights SET start_time = ?, end_time = ?, venue = ?, updated_at = ? WHERE id = ?`,
-    [startTime, endTime, nextVenue, nowIso(), game.id]
+    `UPDATE game_nights SET start_time = ?, end_time = ?, venue = ?, host_id = ?, updated_at = ? WHERE id = ?`,
+    [nextStart, nextEnd, nextVenue, nextHostId, nowIso(), game.id]
   );
   return await getGame(game.id);
 }
 
-function effectiveVenue(game, settings) {
-  const override = game && game.venue != null ? String(game.venue).trim() : '';
-  if (override) return override;
-  const fallback = settings && settings.default_venue != null ? String(settings.default_venue).trim() : '';
-  return fallback;
+function emptyLocation() {
+  return { name: '', address: '', phone: '', telHref: '', source: '', hostId: null };
+}
+
+function telHref(phone) {
+  const raw = String(phone || '').trim();
+  if (!raw) return '';
+  let digits = raw.replace(/[^\d+]/g, '');
+  if (digits.startsWith('00')) digits = '+' + digits.slice(2);
+  const n = digits.replace(/\D/g, '');
+  if (n.length < 7) return '';
+  if (!digits.startsWith('+') && n.length === 10) digits = '+1' + n;
+  else if (!digits.startsWith('+') && n.length === 11 && n.startsWith('1')) digits = '+' + n;
+  else if (!digits.startsWith('+')) digits = n;
+  return 'tel:' + digits;
+}
+
+function locationFromHost(host, source) {
+  if (!host || !host.name) return emptyLocation();
+  return {
+    name: host.name,
+    address: host.address || '',
+    phone: host.phone || '',
+    telHref: telHref(host.phone),
+    source: source || 'host',
+    hostId: host.id,
+  };
+}
+
+function locationFrom(game, settings, hosts) {
+  hosts = hosts || [];
+  if (game && game.host_id) {
+    const host = hosts.find((h) => Number(h.id) === Number(game.host_id));
+    if (host) return locationFromHost(host, 'host');
+  }
+  const custom = game && game.venue != null ? String(game.venue).trim() : '';
+  if (custom) return { name: custom, address: '', phone: '', telHref: '', source: 'custom', hostId: null };
+  const def = hosts.find((h) => h.is_default);
+  if (def) return locationFromHost(def, 'default_host');
+  const legacy = settings && settings.default_venue != null ? String(settings.default_venue).trim() : '';
+  if (legacy) return { name: legacy, address: '', phone: '', telHref: '', source: 'default_venue', hostId: null };
+  return emptyLocation();
+}
+
+async function resolveLocation(game, settings) {
+  const st = settings || await getSettings();
+  return locationFrom(game, st, await listHosts());
+}
+
+async function effectiveVenue(game, settings) {
+  return (await resolveLocation(game, settings)).name;
+}
+
+function normalizeHost(row) {
+  if (!row) return null;
+  return {
+    id: Number(row.id),
+    name: String(row.name || '').trim(),
+    address: row.address != null ? String(row.address).trim() : '',
+    phone: row.phone != null ? String(row.phone).trim() : '',
+    is_default: Number(row.is_default) === 1,
+    created_at: row.created_at,
+  };
+}
+
+async function listHosts() {
+  const rows = await getDb().all('SELECT * FROM hosts ORDER BY is_default DESC, lower(name), id');
+  return (rows || []).map(normalizeHost);
+}
+
+async function getHost(id) {
+  const row = await getDb().get('SELECT * FROM hosts WHERE id = ?', [id]);
+  return normalizeHost(row);
+}
+
+async function getDefaultHost() {
+  const row = await getDb().get('SELECT * FROM hosts WHERE is_default = 1 ORDER BY id LIMIT 1');
+  return normalizeHost(row);
+}
+
+function hostFields(input) {
+  const name = String(input && input.name != null ? input.name : '').trim();
+  if (!name) throw Object.assign(new Error('Host name is required.'), { status: 400 });
+  return {
+    name,
+    address: String(input && input.address != null ? input.address : '').trim(),
+    phone: String(input && input.phone != null ? input.phone : '').trim(),
+    is_default: bool01(input && input.is_default),
+  };
+}
+
+async function clearOtherDefaults(keepId) {
+  if (keepId) await getDb().run('UPDATE hosts SET is_default = 0 WHERE id != ?', [keepId]);
+  else await getDb().run('UPDATE hosts SET is_default = 0');
+}
+
+async function createHost(input) {
+  const fields = hostFields(input);
+  if (fields.is_default) await clearOtherDefaults();
+  const res = await getDb().run(
+    `INSERT INTO hosts (name, address, phone, is_default, created_at) VALUES (?, ?, ?, ?, ?)`,
+    [fields.name, fields.address, fields.phone, fields.is_default, nowIso()]
+  );
+  return await getHost(res.lastInsertRowid);
+}
+
+async function updateHost(id, input) {
+  const current = await getHost(id);
+  if (!current) throw Object.assign(new Error('Host not found.'), { status: 404 });
+  const fields = hostFields({
+    name: input.name != null ? input.name : current.name,
+    address: input.address != null ? input.address : current.address,
+    phone: input.phone != null ? input.phone : current.phone,
+    is_default: input.is_default != null ? input.is_default : current.is_default,
+  });
+  if (fields.is_default) await clearOtherDefaults(id);
+  await getDb().run(
+    `UPDATE hosts SET name = ?, address = ?, phone = ?, is_default = ? WHERE id = ?`,
+    [fields.name, fields.address, fields.phone, fields.is_default, id]
+  );
+  return await getHost(id);
+}
+
+async function setDefaultHost(id) {
+  const current = await getHost(id);
+  if (!current) throw Object.assign(new Error('Host not found.'), { status: 404 });
+  await clearOtherDefaults(id);
+  await getDb().run('UPDATE hosts SET is_default = 1 WHERE id = ?', [id]);
+  return await getHost(id);
+}
+
+async function deleteHost(id) {
+  const current = await getHost(id);
+  if (!current) throw Object.assign(new Error('Host not found.'), { status: 404 });
+  await getDb().run('UPDATE game_nights SET host_id = NULL WHERE host_id = ?', [id]);
+  await getDb().run('DELETE FROM hosts WHERE id = ?', [id]);
+  return current;
+}
+
+async function parseHostChoice(opts = {}) {
+  const choice = opts.hostChoice != null ? String(opts.hostChoice) : (opts.hostId != null ? String(opts.hostId) : undefined);
+  if (choice === undefined && opts.venue !== undefined && opts.hostId === undefined) {
+    return { hostId: null, venue: String(opts.venue || '').trim() || null };
+  }
+  const raw = choice == null ? '' : String(choice).trim();
+  if (raw === 'custom') {
+    return { hostId: null, venue: String(opts.venue || '').trim() || null };
+  }
+  if (raw === '' || raw === 'default') {
+    return { hostId: null, venue: null };
+  }
+  const id = Number(raw);
+  if (!Number.isFinite(id) || id <= 0) {
+    throw Object.assign(new Error('Choose a saved host or Custom.'), { status: 400 });
+  }
+  const host = await getHost(id);
+  if (!host) throw Object.assign(new Error('That host was not found.'), { status: 400 });
+  return { hostId: host.id, venue: null };
+}
+
+function hostSelectState(game, hosts) {
+  hosts = hosts || [];
+  if (game && game.host_id) {
+    const host = hosts.find((h) => Number(h.id) === Number(game.host_id));
+    if (host) return { selected: String(host.id), customVenue: '' };
+  }
+  const custom = game && game.venue != null ? String(game.venue).trim() : '';
+  if (custom) return { selected: 'custom', customVenue: custom };
+  const def = hosts.find((h) => h.is_default);
+  if (def) return { selected: String(def.id), customVenue: '' };
+  return { selected: '', customVenue: '' };
 }
 
 async function nextScheduledGame(fromIso) {
@@ -388,7 +566,7 @@ async function notifyPlayersOfCancellation(game, { reason, cancelledBy } = {}) {
   const players = await listPlayers({ includeInactive: false });
   const st = await getSettings();
   const built = mail.cancel({
-    ...gameMailFields(game, st),
+    ...(await gameMailFields(game, st)),
     reason: reason || '',
     cancelledBy: cancelledBy || '',
   });
@@ -420,7 +598,7 @@ async function notifyPlayersOfCancellation(game, { reason, cancelledBy } = {}) {
 async function notifyPlayersOfReinstate(game) {
   const players = await listPlayers({ includeInactive: false });
   const st = await getSettings();
-  const fields = gameMailFields(game, st);
+  const fields = await gameMailFields(game, st);
   const records = [];
   for (const p of players) {
     const built = mail.reinstate({ ...fields, ...rsvpChoiceUrls(p) });
@@ -687,7 +865,7 @@ async function sendAnnouncement({ gameId, audience, subject, body }) {
   const preview = await previewAnnouncement({ gameId, audience, subject, body });
   const ts = nowIso();
   const st = await getSettings();
-  const fields = preview.game ? gameMailFields(preview.game, st) : { groupName: st.group_name };
+  const fields = preview.game ? await gameMailFields(preview.game, st) : { groupName: st.group_name };
   const built = mail.announcement({ ...fields, subject: subject || '', body: body || '' });
   const result = await getDb().run(
     `INSERT INTO announcements (game_night_id, audience, subject, body, recipient_count, status, created_at, sent_at)
@@ -723,7 +901,7 @@ async function runInviteJob(now = new Date(), opts = {}) {
   }
   const players = await listPlayers({ includeInactive: false });
   const st = await getSettings();
-  const fields = gameMailFields(game, st);
+  const fields = await gameMailFields(game, st);
   const sent = [];
   const records = [];
   for (const p of players) {
@@ -756,7 +934,7 @@ async function runReminderJob(now = new Date(), opts = {}) {
   const t = await tallyForGame(game);
   const unanswered = t.rows.filter((r) => r.status === 'unanswered').map((r) => r.player);
   const st = await getSettings();
-  const fields = gameMailFields(game, st);
+  const fields = await gameMailFields(game, st);
   const publicMessages = publicMessageLines(t);
   const records = [];
   for (const p of unanswered) {
@@ -796,7 +974,7 @@ async function runGameDaySummaryJob(now = new Date(), opts = {}) {
   const st = await getSettings();
   const t = await tallyForGame(game);
   const players = await listPlayers({ includeInactive: false });
-  const fields = gameMailFields(game, st);
+  const fields = await gameMailFields(game, st);
   const publicMessages = publicMessageLines(t);
   const coming = comingLines(t);
   const records = [];
@@ -1125,7 +1303,20 @@ module.exports = {
   restoreGame,
   cancelGame,
   updateGameTimes,
+  parseHostChoice,
+  telHref,
+  locationFrom,
+  locationFromHost,
+  resolveLocation,
   effectiveVenue,
+  listHosts,
+  getHost,
+  getDefaultHost,
+  createHost,
+  updateHost,
+  setDefaultHost,
+  deleteHost,
+  hostSelectState,
   nextScheduledGame,
   nextPlayerFacingGame,
   notifyPlayersOfCancellation,

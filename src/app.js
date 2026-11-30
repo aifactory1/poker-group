@@ -45,6 +45,7 @@ function createApp() {
     res.locals.groupName = 'Poker Group';
     res.locals.currentPath = req.path;
     res.locals.isProd = config.nodeEnv === 'production';
+    res.locals.testMode = config.testMode;
     res.locals.admin = null;
     res.locals.actor = null;
     res.locals.tempOrganizerBanner = null;

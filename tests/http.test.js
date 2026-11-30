@@ -19,6 +19,7 @@ const { createApp } = require('../src/app');
 const svc = require('../src/services');
 const setupToken = require('../src/setup-token');
 const auth = require('../src/auth');
+const { todayISO, addDaysISO } = require('../src/dates');
 
 let server;
 let base;
@@ -368,8 +369,8 @@ describe('HTTP flows', () => {
     const granted = await owner.post('/players/grant-organizer', {
       _csrf: csrfFrom(page.text),
       grant_player_id: String(dave.id),
-      starts_on: '2026-11-14',
-      ends_on: '2026-11-17',
+      starts_on: todayISO(),
+      ends_on: addDaysISO(todayISO(), 3),
     });
     assert.equal(granted.res.status, 302);
     page = await owner.get('/players');
@@ -535,5 +536,39 @@ describe('HTTP flows', () => {
       next: '/',
     }));
     assert.equal(res.headers.get('location'), '/');
+  });
+
+  it('hides the test-site banner unless TEST_MODE=1', async () => {
+    const prev = process.env.TEST_MODE;
+    delete process.env.TEST_MODE;
+    const c = new Client();
+    const login = await c.get('/login');
+    assert.equal(login.res.status, 200);
+    assert.doesNotMatch(login.text, /TEST SITE/);
+    assert.doesNotMatch(login.text, /sample data/i);
+    assert.doesNotMatch(login.text, /nothing is emailed/i);
+    assert.doesNotMatch(login.text, /only logged, never sent/i);
+    assert.doesNotMatch(login.text, /Phase 1/);
+    assert.doesNotMatch(login.text, /demo-banner/);
+    assert.doesNotMatch(login.text, /class="test-mode"/);
+    assert.doesNotMatch(login.text, /value="eric@example.com"/);
+
+    const chris = await svc.getPlayerByEmail('chris@example.com');
+    const rsvp = await c.get('/rsvp/' + chris.rsvp_token);
+    assert.equal(rsvp.res.status, 200);
+    assert.doesNotMatch(rsvp.text, /TEST SITE/);
+    assert.doesNotMatch(rsvp.text, /Phase 1/);
+    assert.doesNotMatch(rsvp.text, /demo-banner/);
+
+    process.env.TEST_MODE = '1';
+    const shown = await c.get('/login');
+    assert.equal(shown.res.status, 200);
+    assert.match(shown.text, /TEST SITE: sample data, nothing is emailed/);
+    assert.match(shown.text, /class="demo-banner"/);
+    assert.match(shown.text, /class="test-mode"/);
+    assert.match(shown.text, /Test site/);
+    assert.match(shown.text, /value="eric@example.com"/);
+    if (prev === undefined) delete process.env.TEST_MODE;
+    else process.env.TEST_MODE = prev;
   });
 });

@@ -32,6 +32,13 @@ const config = {
   // RENDER_EXTERNAL_URL is set automatically by Render (e.g. https://poker-group.onrender.com).
   baseUrl: (process.env.BASE_URL || process.env.RENDER_EXTERNAL_URL || 'http://localhost:3000').replace(/\/$/, ''),
   nodeEnv: process.env.NODE_ENV || 'development',
+  // Only an explicit TEST_MODE=1 shows the test-site banner/footer. Default is production look.
+  get testMode() {
+    return process.env.TEST_MODE === '1';
+  },
+  get seedSamplePlayers() {
+    return process.env.SEED_SAMPLE_PLAYERS !== '0';
+  },
 };
 
 function isPostgres() {

@@ -11,6 +11,7 @@ const { seed } = require('../src/seed');
 const { openTestDatabase, closeTestDatabase } = require('./db-helper');
 const svc = require('../src/services');
 const { holidayOnDate } = require('../src/holidays');
+const { todayISO, addDaysISO, upcomingMondayOnOrAfter } = require('../src/dates');
 
 describe('services: players, calendar, RSVP, tallies', () => {
   before(async () => {
@@ -116,10 +117,10 @@ describe('services: players, calendar, RSVP, tallies', () => {
   });
 
   it('auto-cancel stub cancels when under minimum after cutoff and only logs', async () => {
-    const freshDate = '2026-11-30'; // a Monday after the seeded next game (2026-11-16)
+    const freshDate = addDaysISO(upcomingMondayOnOrAfter(todayISO()), 14);
     const night = await svc.ensureGameNight(freshDate);
     if (night.status !== 'scheduled') await svc.restoreGame(freshDate);
-    const afterCutoff = new Date('2026-11-30T16:05:00-07:00');
+    const afterCutoff = new Date(freshDate + 'T16:05:00-07:00');
     const result = await svc.runAutoCancelJob(afterCutoff);
     assert.equal(result.ok, true);
     assert.equal(result.cancelled, true);
@@ -160,7 +161,7 @@ describe('services: players, calendar, RSVP, tallies', () => {
     const newPublicEmails = afterPublic.filter((l) => !midIds.has(l.id));
     assert.equal(newPublicEmails.length, 0, 'no per-message emails to the group');
 
-    const reminder = await svc.runReminderJob(new Date('2026-11-15T10:00:00-07:00'));
+    const reminder = await svc.runReminderJob(new Date(addDaysISO(game.game_date, -1) + 'T10:00:00-07:00'));
     assert.equal(reminder.ok, true);
     assert.ok(reminder.publicMessages.some((line) => /Bringing chips for everyone/.test(line)));
     const reminderLog = await getDb().get(
@@ -169,7 +170,7 @@ describe('services: players, calendar, RSVP, tallies', () => {
     assert.ok(reminderLog);
     assert.match(String(reminderLog.payload), /Bringing chips for everyone/);
 
-    const summary = await svc.runGameDaySummaryJob(new Date('2026-11-16T09:05:00-07:00'));
+    const summary = await svc.runGameDaySummaryJob(new Date(game.game_date + 'T09:05:00-07:00'));
     assert.equal(summary.ok, true);
     assert.ok(summary.publicMessages.some((line) => /Bringing chips for everyone/.test(line)));
     assert.ok(summary.count >= 7);
@@ -199,7 +200,7 @@ describe('services: players, calendar, RSVP, tallies', () => {
   });
 
   it('manual cancel notifies (log only), stays player-facing, and can be reinstated', async () => {
-    const date = '2026-12-07';
+    const date = addDaysISO(upcomingMondayOnOrAfter(todayISO()), 21);
     await svc.ensureGameNight(date);
     await svc.restoreGame(date);
     const cancelled = await svc.cancelUpcomingGame(date, { reason: 'Only two can make it', cancelledBy: 'Eric' });
@@ -221,10 +222,14 @@ describe('services: players, calendar, RSVP, tallies', () => {
     const auth = require('../src/auth');
     const mike = await svc.getPlayerByEmail('mike@example.com');
     const owner = await getDb().get("SELECT * FROM admin_users ORDER BY id ASC LIMIT 1");
+    const startsOn = todayISO();
+    const mid = addDaysISO(startsOn, 2);
+    const endsOn = addDaysISO(startsOn, 3);
+    const afterEnd = addDaysISO(endsOn, 1);
     const granted = await svc.grantTempOrganizer({
       playerId: mike.id,
-      starts_on: '2026-11-14',
-      ends_on: '2026-11-17',
+      starts_on: startsOn,
+      ends_on: endsOn,
       grantedBy: owner.id,
     });
     assert.ok(granted.setupPath.startsWith('/setup/'));
@@ -237,13 +242,13 @@ describe('services: players, calendar, RSVP, tallies', () => {
     assert.equal(completed.ok, true);
     const tempAdmin = completed.admin;
     assert.equal(tempAdmin.role, 'temp');
-    assert.ok(await svc.getActiveGrantForAdmin(tempAdmin.id, '2026-11-16'));
-    assert.equal(await svc.getActiveGrantForAdmin(tempAdmin.id, '2026-11-18'), undefined);
+    assert.ok(await svc.getActiveGrantForAdmin(tempAdmin.id, mid));
+    assert.equal(await svc.getActiveGrantForAdmin(tempAdmin.id, afterEnd), undefined);
 
     await svc.revokeGrant(granted.grant.id);
     const revoked = await svc.getGrant(granted.grant.id);
     assert.equal(revoked.status, 'revoked');
-    assert.equal(await svc.getActiveGrantForAdmin(tempAdmin.id, '2026-11-16'), undefined);
+    assert.equal(await svc.getActiveGrantForAdmin(tempAdmin.id, mid), undefined);
   });
 
   it('does not use a login email as an organizer display name', async () => {

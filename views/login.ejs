@@ -7,7 +7,7 @@
       <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
       <input type="hidden" name="next" value="<%= next %>" />
       <label class="field">Email
-        <input type="email" name="email" required autocomplete="username" value="eric@example.com" />
+        <input type="email" name="email" required autocomplete="username" value="<%= typeof loginEmail !== 'undefined' ? loginEmail : '' %>" />
       </label>
       <label class="field">Password
         <input type="password" name="password" required autocomplete="current-password" />

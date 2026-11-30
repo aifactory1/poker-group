@@ -27,7 +27,11 @@ function recordFail(ip) {
 
 router.get('/login', async (req, res) => {
   if (req.session.adminId) return res.redirect('/');
-  res.render('login', { title: 'Organizer login', next: req.query.next || '/' });
+  res.render('login', {
+    title: 'Organizer login',
+    next: req.query.next || '/',
+    loginEmail: config.testMode ? (config.adminEmail || '') : '',
+  });
 });
 
 router.post('/login', auth.requireCsrf, async (req, res) => {

@@ -6,11 +6,13 @@
   <title><%= title ? title + ' — ' : '' %>Poker Group</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
-<body>
+<body<% if (typeof testMode !== 'undefined' && testMode) { %> class="test-mode"<% } %>>
+  <% if (typeof testMode !== 'undefined' && testMode) { %>
   <div class="demo-banner" role="status">
     <strong>TEST SITE: sample data, nothing is emailed.</strong>
     <span> Sample players use @example.com. Emails and texts are only logged, never sent.</span>
   </div>
+  <% } %>
   <% if (typeof tempOrganizerBanner !== 'undefined' && tempOrganizerBanner) { %>
     <div class="temp-organizer-banner" role="status">
       <% if (tempOrganizerBanner.status === 'active') { %>

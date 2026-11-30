@@ -243,10 +243,7 @@
     .cal-day.past.exception { background: #c9a8a4 !important; }
     .cal-day.past.holiday, .cal-day.past.has-holiday { background: #d9cba0 !important; }
     .cal-day.past .cal-hol-label { opacity: 1; filter: none; color: #4a4438; }
-    #calendar, #cal-details, #player-form, #cal-defaults { scroll-margin-top: 7.5rem; }
-    @media (max-width: 400px) {
-      #calendar, #cal-details, #player-form, #cal-defaults { scroll-margin-top: 9rem; }
-    }
+    #calendar, #cal-details, #player-form, #cal-defaults { scroll-margin-top: 1rem; }
     .link-tools {
       margin-top: .85rem; padding: .75rem .85rem; border-radius: 12px;
       background: #f4f0e6; border: 1px solid #e0d7c4;
@@ -399,11 +396,18 @@
       padding: .85rem .9rem; margin: .75rem 0 1rem;
     }
     .setup-link-box .copy-link { margin: .35rem 0 .6rem; }
-    #game, #attendees, #testing-tools, #temp-organizer { scroll-margin-top: 7.5rem; }
+    #game, #attendees, #testing-tools, #temp-organizer { scroll-margin-top: 1rem; }
+    body.test-mode #calendar, body.test-mode #cal-details, body.test-mode #player-form, body.test-mode #cal-defaults,
+    body.test-mode #game, body.test-mode #attendees, body.test-mode #testing-tools, body.test-mode #temp-organizer {
+      scroll-margin-top: 7.5rem;
+    }
     @media (max-width: 400px) {
-      #game, #attendees, #testing-tools, #temp-organizer { scroll-margin-top: 9rem; }
       #attendees-table { font-size: .85rem; }
       #attendees-table th, #attendees-table td { padding: .45rem .3rem; }
+      body.test-mode #calendar, body.test-mode #cal-details, body.test-mode #player-form, body.test-mode #cal-defaults,
+      body.test-mode #game, body.test-mode #attendees, body.test-mode #testing-tools, body.test-mode #temp-organizer {
+        scroll-margin-top: 9rem;
+      }
     }
 
     .rsvp-saved {

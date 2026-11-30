@@ -8,6 +8,7 @@
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
     "seed": "node src/seed.js",
+    "remove-sample-players": "node scripts/remove-sample-players.js",
     "test": "node --test --test-concurrency=1 tests/*.test.js",
     "screenshots": "node scripts/screenshots.js"
   },

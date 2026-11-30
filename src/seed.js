@@ -47,17 +47,28 @@ async function seedAdmin({ writeFile } = {}) {
   return { created: true, email: config.adminEmail, credentialsPath, password: shouldWrite ? undefined : password };
 }
 
+function isSampleEmail(email) {
+  return /@example\.com$/i.test(String(email || ''));
+}
+
 async function seedPlayersAndGames() {
   await svc.ensureSettings();
-  if ((await svc.listPlayers({ includeInactive: true })).length === 0) {
+  const existing = await svc.listPlayers({ includeInactive: true });
+  let playersSeeded = false;
+  if (existing.length === 0 && config.seedSamplePlayers) {
     for (const p of SAMPLE_PLAYERS) await svc.createPlayer({ ...p, active: true });
+    playersSeeded = true;
   }
   await svc.ensureUpcomingGames(26);
   const game = await svc.nextScheduledGame(todayISO());
-  if (!game) return { game: null };
+  if (!game) return { game: null, playersSeeded, rsvpsSeeded: false };
+
+  // Only fill sample RSVPs in the same run that just created the sample players.
+  // Never invent RSVPs on an existing database (for example a later empty Monday).
+  if (!playersSeeded) return { game, playersSeeded, rsvpsSeeded: false };
 
   const already = await getDb().get('SELECT COUNT(*) AS n FROM rsvps WHERE game_night_id = ?', [game.id]);
-  if (Number(already.n) > 0) return { game, rsvpsSeeded: false };
+  if (Number(already.n) > 0) return { game, playersSeeded, rsvpsSeeded: false };
 
   const byEmail = Object.fromEntries((await svc.listPlayers()).map((p) => [p.email, p]));
   const samples = [
@@ -71,7 +82,19 @@ async function seedPlayersAndGames() {
     const p = byEmail[s.email];
     if (p) await svc.saveRsvp(p.id, game.id, { ...s, notify: false });
   }
-  return { game, rsvpsSeeded: true };
+  return { game, playersSeeded, rsvpsSeeded: true };
+}
+
+async function removeSamplePlayers() {
+  const players = await svc.listPlayers({ includeInactive: true });
+  const samples = players.filter((p) => isSampleEmail(p.email));
+  const db = getDb();
+  for (const p of samples) {
+    await db.run('UPDATE admin_users SET player_id = NULL WHERE player_id = ?', [p.id]);
+    await db.run('DELETE FROM temp_organizer_grants WHERE player_id = ?', [p.id]);
+    await svc.deletePlayer(p.id);
+  }
+  return { removed: samples.length, names: samples.map((p) => p.name) };
 }
 
 async function seed({ sqlitePath } = {}) {
@@ -102,4 +125,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { seed, seedAdmin, seedPlayersAndGames, SAMPLE_PLAYERS, writeCredentials };
+module.exports = { seed, seedAdmin, seedPlayersAndGames, removeSamplePlayers, isSampleEmail, SAMPLE_PLAYERS, writeCredentials };

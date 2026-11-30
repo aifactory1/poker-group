@@ -38,6 +38,7 @@ For purely local development, a generated password may also be written to `data/
 ```bash
 npm test          # automated tests
 npm run seed      # re-apply seed data (does not wipe existing players)
+npm run remove-sample-players   # delete @example.com sample players only
 ```
 
 ## Configuration
@@ -53,6 +54,8 @@ See `.env.example`. The important variables:
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` | Used only when creating the first admin |
 | `BASE_URL` | Absolute origin used in RSVP links in the (stubbed) invite log |
 | `RUN_JOBS=1` | Start the in-process scheduler (still log-only) |
+| `TEST_MODE=1` | Show the TEST SITE banner/footer and prefill the login email. Off by default. |
+| `SEED_SAMPLE_PLAYERS=0` | Skip inserting sample `@example.com` players on a first boot with an empty players table |
 
 Times are always America/Phoenix (Arizona does not observe daylight saving).
 
@@ -80,7 +83,15 @@ screenshots/   Captured page shots from a local run
 
 ## Sample data
 
-Seeded players: Eric (organizer), Mike, Dave, Tom, Joe, Sam, and Chris, all `@example.com`. The next scheduled Monday is pre-filled with a few RSVPs so the dashboard is not empty.
+On a first boot with an empty players table (and `SEED_SAMPLE_PLAYERS` not set to `0`), the app seeds Eric (organizer), Mike, Dave, Tom, Joe, Sam, and Chris, all `@example.com`, plus a few RSVPs for the next Monday. Later starts never wipe existing players or invent new sample RSVPs.
+
+To drop the sample players later (real players, games, settings, and the organizer login are left alone):
+
+```bash
+npm run remove-sample-players           # or add --dry-run to preview
+```
+
+You can also delete them one by one in Players. The TEST SITE banner is hidden unless `TEST_MODE=1` is set.
 
 ## Hosting on Render (test site)
 

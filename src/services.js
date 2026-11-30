@@ -846,8 +846,31 @@ async function publicWhosPlaying(game) {
   return { tally: t, rows: publicRows, game };
 }
 
-async function recipientsForAnnouncement(game, audience) {
+function normalizePlayerIds(raw) {
+  const list = Array.isArray(raw)
+    ? raw
+    : (raw == null || raw === '' ? [] : String(raw).split(/[\s,]+/));
+  const ids = [];
+  const seen = new Set();
+  for (const item of list) {
+    const n = Number(item);
+    if (!Number.isInteger(n) || n <= 0 || seen.has(n)) continue;
+    seen.add(n);
+    ids.push(n);
+  }
+  return ids;
+}
+
+function isSelectedAudience(audience) {
+  return audience === 'selected' || audience === 'custom';
+}
+
+async function recipientsForAnnouncement(game, audience, playerIds) {
   const players = await listPlayers({ includeInactive: false });
+  if (isSelectedAudience(audience)) {
+    const wanted = new Set(normalizePlayerIds(playerIds));
+    return players.filter((p) => wanted.has(p.id));
+  }
   if (audience === 'all' || !game) return players;
   const t = await tallyForGame(game, players);
   if (audience === 'yes') return t.rows.filter((r) => r.status === 'yes').map((r) => r.player);
@@ -855,14 +878,19 @@ async function recipientsForAnnouncement(game, audience) {
   return players;
 }
 
-async function previewAnnouncement({ gameId, audience, subject, body }) {
+async function previewAnnouncement({ gameId, audience, subject, body, playerIds } = {}) {
   const game = gameId ? await getGame(gameId) : await nextScheduledGame();
-  const recipients = await recipientsForAnnouncement(game, audience || 'all');
-  return { game, audience: audience || 'all', subject, body, recipients, count: recipients.length };
+  const aud = audience || 'all';
+  const ids = normalizePlayerIds(playerIds);
+  const recipients = await recipientsForAnnouncement(game, aud, ids);
+  return { game, audience: aud, subject, body, recipients, count: recipients.length, playerIds: ids };
 }
 
-async function sendAnnouncement({ gameId, audience, subject, body }) {
-  const preview = await previewAnnouncement({ gameId, audience, subject, body });
+async function sendAnnouncement({ gameId, audience, subject, body, playerIds } = {}) {
+  const preview = await previewAnnouncement({ gameId, audience, subject, body, playerIds });
+  if (isSelectedAudience(preview.audience) && !preview.recipients.length) {
+    throw Object.assign(new Error('Select at least one player.'), { status: 400 });
+  }
   const ts = nowIso();
   const st = await getSettings();
   const fields = preview.game ? await gameMailFields(preview.game, st) : { groupName: st.group_name };
@@ -884,6 +912,31 @@ async function sendAnnouncement({ gameId, audience, subject, body }) {
   }
   const delivery = notify.deliveryCounts(records);
   return { ...preview, id: result.lastInsertRowid, status: 'sent', delivery };
+}
+
+async function sendTestAnnouncement({ to, gameId, subject, body } = {}) {
+  const email = String(to || '').trim();
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw Object.assign(new Error('A valid email is required.'), { status: 400 });
+  }
+  const game = gameId ? await getGame(gameId) : await nextScheduledGame();
+  const st = await getSettings();
+  const fields = game ? await gameMailFields(game, st) : { groupName: st.group_name };
+  const built = mail.announcement({ ...fields, subject: subject || '', body: body || '' });
+  const record = await notify.sendEmail({
+    to: email,
+    subject: built.subject,
+    text: built.text,
+    html: built.html,
+    meta: { kind: 'announcement_test' },
+  });
+  return {
+    to: email,
+    subject: built.subject,
+    body: body || '',
+    delivery: notify.deliveryCounts([record]),
+    record,
+  };
 }
 
 async function listAnnouncements(limit = 20) {
@@ -1330,9 +1383,11 @@ module.exports = {
   getRsvp,
   saveRsvp,
   publicWhosPlaying,
+  normalizePlayerIds,
   recipientsForAnnouncement,
   previewAnnouncement,
   sendAnnouncement,
+  sendTestAnnouncement,
   listAnnouncements,
   runInviteJob,
   runReminderJob,

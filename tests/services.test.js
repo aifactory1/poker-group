@@ -316,6 +316,71 @@ describe('services: players, calendar, RSVP, tallies', () => {
     assert.equal(await svc.getActiveGrantForAdmin(tempAdmin.id, mid), undefined);
   });
 
+  it('sends an announcement only to selected players', async () => {
+    const game = await svc.nextScheduledGame();
+    const mike = await svc.getPlayerByEmail('mike@example.com');
+    const dave = await svc.getPlayerByEmail('dave@example.com');
+    const before = await getDb().all("SELECT id FROM job_logs WHERE job_type = 'email'");
+    const beforeIds = new Set(before.map((l) => l.id));
+    const result = await svc.sendAnnouncement({
+      gameId: game && game.id,
+      audience: 'selected',
+      playerIds: [mike.id, dave.id],
+      subject: 'Selected players only',
+      body: 'Just you two.',
+    });
+    assert.equal(result.count, 2);
+    assert.equal(result.audience, 'selected');
+    const logs = await getDb().all("SELECT * FROM job_logs WHERE job_type = 'email'");
+    const fresh = logs.filter((l) => !beforeIds.has(l.id)).map((l) => JSON.parse(l.payload));
+    const tos = fresh.map((p) => p.to).sort();
+    assert.deepEqual(tos, ['dave@example.com', 'mike@example.com']);
+    assert.ok(fresh.every((p) => p.subject.includes('Selected players only')));
+    assert.ok(fresh.every((p) => String(p.text).includes('Just you two.')));
+    assert.ok(fresh.every((p) => p.meta && p.meta.kind === 'announcement'));
+  });
+
+  it('rejects a selected-player announcement when nobody is checked', async () => {
+    await assert.rejects(
+      () => svc.sendAnnouncement({ audience: 'selected', playerIds: [], subject: 'Nope', body: 'Nope' }),
+      /Select at least one player/
+    );
+    await assert.rejects(
+      () => svc.sendAnnouncement({ audience: 'selected', playerIds: [99999], subject: 'Nope', body: 'Nope' }),
+      /Select at least one player/
+    );
+  });
+
+  it('sends a test announcement to a single address without emailing players', async () => {
+    const before = await getDb().all("SELECT id FROM job_logs WHERE job_type = 'email'");
+    const beforeIds = new Set(before.map((l) => l.id));
+    const result = await svc.sendTestAnnouncement({
+      to: 'eric@example.com',
+      subject: 'Test draft subject',
+      body: 'Hello from a test.',
+    });
+    assert.equal(result.to, 'eric@example.com');
+    assert.match(result.subject, /Test draft subject/);
+    const logs = await getDb().all("SELECT * FROM job_logs WHERE job_type = 'email'");
+    const fresh = logs.filter((l) => !beforeIds.has(l.id)).map((l) => JSON.parse(l.payload));
+    assert.equal(fresh.length, 1);
+    assert.equal(fresh[0].to, 'eric@example.com');
+    assert.match(fresh[0].subject, /Test draft subject/);
+    assert.match(String(fresh[0].text), /Hello from a test/);
+    assert.equal(fresh[0].meta && fresh[0].meta.kind, 'announcement_test');
+  });
+
+  it('rejects a test announcement without a valid email', async () => {
+    await assert.rejects(
+      () => svc.sendTestAnnouncement({ to: '', subject: 'Hi', body: 'There' }),
+      /A valid email is required/
+    );
+    await assert.rejects(
+      () => svc.sendTestAnnouncement({ to: 'not-an-email', subject: 'Hi', body: 'There' }),
+      /A valid email is required/
+    );
+  });
+
   it('does not use a login email as an organizer display name', async () => {
     const fromEmailOnly = await svc.organizerDisplayName({
       email: 'ericwald+pokersite@gmail.com',

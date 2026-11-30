@@ -359,6 +359,31 @@
       display: flex; align-items: flex-start; gap: .55rem; padding: .4rem 0; border-bottom: 1px solid #eee6d6;
     }
     .check-list input { margin-top: .25rem; width: auto; }
+    .announce-pick {
+      max-height: 16rem; overflow-y: auto; margin: .2rem 0 .65rem;
+      border: 1px solid #e6decc; border-radius: 10px; padding: .1rem .8rem;
+      background: #fffdf8;
+    }
+    .announce-pick li { padding: .28rem 0; }
+    .announce-pick label {
+      display: flex; align-items: center; gap: .55rem; margin: 0;
+      font-weight: 500; color: var(--ink); cursor: pointer; width: 100%;
+    }
+    .announce-pick input { margin: 0; width: auto; flex: none; }
+    .announce-pick-tools { display: flex; gap: .85rem; margin: .1rem 0 .35rem; }
+    .announce-pick-tools button {
+      appearance: none; border: 0; background: none; padding: 0;
+      font: inherit; font-size: .82rem; font-weight: 600;
+      color: var(--felt-dark); cursor: pointer;
+    }
+    .announce-pick-tools button:hover,
+    .announce-pick-tools button:focus-visible { text-decoration: underline; outline: none; }
+    .announce-test-row {
+      display: flex; flex-wrap: wrap; align-items: flex-end;
+      gap: .4rem; margin: .85rem 0 .35rem;
+    }
+    .announce-test-row .field { flex: 1 1 14rem; min-width: 12rem; margin-bottom: 0; }
+    .announce-test-row .btn { flex: 0 0 auto; }
     .divider { height: 1px; background: #e6decc; margin: 1rem 0; }
     .empty { text-align: center; padding: 1.2rem; color: #777; font-style: italic; }
     .badge {

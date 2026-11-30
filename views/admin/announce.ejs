@@ -5,22 +5,45 @@
     <% if (game) { %>
       <p>Next game: <strong><%= formatNiceDate(game.game_date) %></strong> · <%= formatTime12(game.start_time) %>–<%= formatTime12(game.end_time) %></p>
     <% } %>
-    <form method="post" action="/announce/preview">
+    <form id="announce-form" method="post" action="/announce/preview">
       <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
       <label class="field">Send to
         <select name="audience" aria-label="Announcement audience">
-          <option value="yes" <%= audience === 'yes' ? 'selected' : '' %>>People coming (Yes)</option>
-          <option value="no" <%= audience === 'no' ? 'selected' : '' %>>People not coming (No)</option>
-          <option value="all" <%= audience === 'all' ? 'selected' : '' %>>Everyone in the group</option>
+          <option value="yes" data-count="<%= audienceCounts.yes %>" <%= audience === 'yes' ? 'selected' : '' %>>People coming (Yes)</option>
+          <option value="no" data-count="<%= audienceCounts.no %>" <%= audience === 'no' ? 'selected' : '' %>>People not coming (No)</option>
+          <option value="all" data-count="<%= audienceCounts.all %>" <%= audience === 'all' ? 'selected' : '' %>>Everyone in the group</option>
+          <option value="selected" <%= audience === 'selected' || audience === 'custom' ? 'selected' : '' %>>Specific players</option>
         </select>
       </label>
-      <p class="muted" aria-live="polite"><strong><%= preview.count %></strong> recipient<%= preview.count === 1 ? '' : 's' %>.</p>
+      <div id="announce-players" <%= audience === 'selected' || audience === 'custom' ? '' : 'hidden' %>>
+        <div class="announce-pick-tools">
+          <button type="button" id="announce-select-all">Select all</button>
+          <button type="button" id="announce-clear">Clear</button>
+        </div>
+        <ul class="check-list announce-pick">
+          <% players.forEach(function (p) { %>
+            <li>
+              <label>
+                <input type="checkbox" name="player_ids" value="<%= p.id %>" <%= playerIds.indexOf(p.id) !== -1 ? 'checked' : '' %> />
+                <%= p.name %>
+              </label>
+            </li>
+          <% }) %>
+        </ul>
+      </div>
+      <p class="muted" id="announce-count" aria-live="polite"><strong><%= preview.count %></strong> recipient<%= preview.count === 1 ? '' : 's' %>.</p>
       <label class="field">Subject
         <input type="text" name="subject" value="<%= subject %>" />
       </label>
       <label class="field">Message
         <textarea name="body"><%= body %></textarea>
       </label>
+      <div class="announce-test-row">
+        <label class="field compact">Send test to
+          <input type="email" name="test_email" value="<%= testEmail %>" autocomplete="email" />
+        </label>
+        <button type="submit" class="btn btn-secondary" formaction="/announce/test">Send test</button>
+      </div>
       <div class="row-actions">
         <button type="submit" class="btn btn-secondary" formaction="/announce/preview">Preview recipients</button>
         <button type="submit" class="btn btn-primary" formaction="/announce/send">Send</button>
@@ -28,7 +51,7 @@
     </form>
     <h3>Preview recipients</h3>
     <% if (!preview.recipients.length) { %>
-      <p class="empty">No one in this audience yet.</p>
+      <p class="empty"><%= audience === 'selected' || audience === 'custom' ? 'No players selected.' : 'No one in this audience yet.' %></p>
     <% } else { %>
       <ul class="check-list">
         <% preview.recipients.forEach(function (p) { %>
@@ -53,7 +76,7 @@
             <% history.forEach(function (a) { %>
               <tr>
                 <td><%= a.sent_at || a.created_at %></td>
-                <td><%= a.audience %></td>
+                <td><%= a.audience === 'selected' || a.audience === 'custom' ? 'Specific players' : a.audience === 'all' ? 'Everyone' : a.audience === 'yes' ? 'Coming' : a.audience === 'no' ? 'Not coming' : a.audience %></td>
                 <td><%= a.subject %></td>
                 <td><%= a.recipient_count %></td>
                 <td><%= a.status %></td>

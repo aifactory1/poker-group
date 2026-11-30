@@ -397,6 +397,69 @@
     sync();
   });
 
+  (function setupAnnounceForm() {
+    var form = document.getElementById('announce-form');
+    if (!form) return;
+    var audience = form.querySelector('[name="audience"]');
+    var pick = document.getElementById('announce-players');
+    var countEl = document.getElementById('announce-count');
+    var selectAll = document.getElementById('announce-select-all');
+    var clearBtn = document.getElementById('announce-clear');
+
+    function boxes() {
+      return Array.prototype.slice.call(form.querySelectorAll('input[name="player_ids"]'));
+    }
+
+    function currentCount() {
+      if (audience && audience.value === 'selected') {
+        return boxes().filter(function (b) { return b.checked; }).length;
+      }
+      var opt = audience && audience.options[audience.selectedIndex];
+      var n = opt && opt.getAttribute('data-count');
+      return n ? Number(n) : 0;
+    }
+
+    function updateCount() {
+      if (!countEl) return;
+      var n = currentCount();
+      countEl.innerHTML = '<strong>' + n + '</strong> recipient' + (n === 1 ? '' : 's') + '.';
+    }
+
+    function syncAudience() {
+      if (pick) pick.hidden = !(audience && audience.value === 'selected');
+      updateCount();
+    }
+
+    if (audience) audience.addEventListener('change', syncAudience);
+    boxes().forEach(function (b) { b.addEventListener('change', updateCount); });
+    if (selectAll) {
+      selectAll.addEventListener('click', function () {
+        boxes().forEach(function (b) { b.checked = true; });
+        updateCount();
+      });
+    }
+    if (clearBtn) {
+      clearBtn.addEventListener('click', function () {
+        boxes().forEach(function (b) { b.checked = false; });
+        updateCount();
+      });
+    }
+
+    form.addEventListener('submit', function (ev) {
+      var submitter = ev.submitter || document.activeElement;
+      var raw = (submitter && submitter.getAttribute && submitter.getAttribute('formaction')) || form.getAttribute('action') || '';
+      var path = raw;
+      try { path = new URL(raw, location.href).pathname; } catch (e) {}
+      if (path !== '/announce/send') return;
+      var n = currentCount();
+      if (n < 1) return;
+      var msg = n === 1 ? 'Send to 1 player?' : 'Send to ' + n + ' players?';
+      if (!confirm(msg)) ev.preventDefault();
+    });
+
+    syncAudience();
+  })();
+
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', restoreScroll);
   } else {

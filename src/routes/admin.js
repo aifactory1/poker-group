@@ -370,12 +370,42 @@ router.post('/calendar/times', async (req, res) => {
   res.redirect(q);
 });
 
+function announceFormParams(source = {}) {
+  const params = new URLSearchParams({
+    audience: source.audience || 'all',
+    subject: source.subject || '',
+    body: source.body || '',
+  });
+  const testEmail = source.test_email != null ? String(source.test_email).trim() : '';
+  if (testEmail) params.set('test_email', testEmail);
+  for (const id of svc.normalizePlayerIds(source.player_ids)) {
+    params.append('player_ids', String(id));
+  }
+  return params;
+}
+
 router.get('/announce', async (req, res) => {
   const game = await svc.nextScheduledGame();
   const audience = req.query.audience || 'yes';
   const subject = req.query.subject || 'Poker Group update';
   const body = req.query.body || 'Hey everyone — quick note from Poker Group.';
-  const preview = await svc.previewAnnouncement({ gameId: game && game.id, audience, subject, body });
+  const playerIds = svc.normalizePlayerIds(req.query.player_ids);
+  const players = await svc.listPlayers({ includeInactive: false });
+  const preview = await svc.previewAnnouncement({
+    gameId: game && game.id,
+    audience,
+    subject,
+    body,
+    playerIds,
+  });
+  const audienceCounts = { all: players.length, yes: 0, no: 0 };
+  if (game) {
+    const t = await svc.tallyForGame(game, players);
+    audienceCounts.yes = t.rows.filter((r) => r.status === 'yes').length;
+    audienceCounts.no = t.rows.filter((r) => r.status === 'no').length;
+  }
+  const queryEmail = req.query.test_email != null ? String(req.query.test_email).trim() : '';
+  const testEmail = queryEmail || (req.admin && req.admin.email) || '';
   res.render('admin/announce', {
     title: 'Announce',
     nav: 'announce',
@@ -384,6 +414,10 @@ router.get('/announce', async (req, res) => {
     audience,
     subject,
     body,
+    players,
+    playerIds,
+    audienceCounts,
+    testEmail,
     history: await svc.listAnnouncements(10),
     formatNiceDate,
     formatTime12,
@@ -391,12 +425,23 @@ router.get('/announce', async (req, res) => {
 });
 
 router.post('/announce/preview', async (req, res) => {
-  const params = new URLSearchParams({
-    audience: req.body.audience || 'all',
-    subject: req.body.subject || '',
-    body: req.body.body || '',
-  });
-  res.redirect('/announce?' + params.toString());
+  res.redirect('/announce?' + announceFormParams(req.body).toString());
+});
+
+router.post('/announce/test', async (req, res) => {
+  try {
+    const game = await svc.nextScheduledGame();
+    const result = await svc.sendTestAnnouncement({
+      to: req.body.test_email,
+      gameId: game && game.id,
+      subject: req.body.subject,
+      body: req.body.body,
+    });
+    req.flash('ok', notifiedFlash('Test announcement sent.', result.delivery) || ('Test announcement sent to ' + result.to + '.'));
+  } catch (err) {
+    req.flash('error', err.message);
+  }
+  res.redirect('/announce?' + announceFormParams(req.body).toString());
 });
 
 router.post('/announce/send', async (req, res) => {
@@ -407,12 +452,14 @@ router.post('/announce/send', async (req, res) => {
       audience: req.body.audience,
       subject: req.body.subject,
       body: req.body.body,
+      playerIds: req.body.player_ids,
     });
     req.flash('ok', notifiedFlash('Announcement sent.', result.delivery) || ('Announcement sent to ' + result.count + '.'));
+    return res.redirect('/announce');
   } catch (err) {
     req.flash('error', err.message);
+    return res.redirect('/announce?' + announceFormParams(req.body).toString());
   }
-  res.redirect('/announce');
 });
 
 router.get('/settings', auth.requireOwner, async (req, res) => {

@@ -42,10 +42,11 @@ class Client {
     return { res, text: await res.text() };
   }
   async post(path, data) {
+    const body = data instanceof URLSearchParams ? data : new URLSearchParams(data);
     const res = await fetch(base + path, {
       method: 'POST',
       headers: { cookie: this.cookieHeader(), 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams(data).toString(),
+      body: body.toString(),
       redirect: 'manual',
     });
     this.store(res);
@@ -623,6 +624,129 @@ describe('HTTP flows', () => {
       if (v === undefined) delete process.env[k];
       else process.env[k] = v;
     }
+  });
+
+  it('sends a test announcement to one address and preserves the draft', async () => {
+    const c = new Client();
+    let page = await c.get('/login');
+    await c.post('/login', { _csrf: csrfFrom(page.text), email: 'eric@example.com', password: 'test-password-123', next: '/' });
+    page = await c.get('/announce');
+    assert.equal(page.res.status, 200);
+    assert.match(page.text, /Specific players/);
+    assert.match(page.text, /name="test_email"/);
+    assert.match(page.text, /value="eric@example.com"/);
+    assert.match(page.text, /Send test/);
+
+    const before = await require('../src/db').getDb().all("SELECT id FROM job_logs WHERE job_type = 'email'");
+    const beforeIds = new Set(before.map((l) => l.id));
+    const sent = await c.post('/announce/test', {
+      _csrf: csrfFrom(page.text),
+      audience: 'yes',
+      subject: 'Goodbye Punchbowl',
+      body: 'Time to retire the old invites.',
+      test_email: 'eric.inbox@myfavoritehand.com',
+    });
+    assert.equal(sent.res.status, 302);
+    const loc = sent.res.headers.get('location');
+    assert.match(loc, /^\/announce\?/);
+    const decoded = decodeURIComponent(loc.replace(/\+/g, ' '));
+    assert.match(decoded, /subject=Goodbye Punchbowl/);
+    assert.match(decoded, /body=Time to retire the old invites/);
+    assert.match(decoded, /test_email=eric.inbox@myfavoritehand.com/);
+
+    const again = await c.get(loc);
+    assert.equal(again.res.status, 200);
+    assert.match(again.text, /Goodbye Punchbowl/);
+    assert.match(again.text, /Time to retire the old invites/);
+    assert.match(again.text, /value="eric.inbox@myfavoritehand.com"/);
+    assert.match(again.text, /Test announcement sent/);
+
+    const logs = await require('../src/db').getDb().all("SELECT * FROM job_logs WHERE job_type = 'email'");
+    const fresh = logs.filter((l) => !beforeIds.has(l.id)).map((l) => JSON.parse(l.payload));
+    assert.equal(fresh.length, 1);
+    assert.equal(fresh[0].to, 'eric.inbox@myfavoritehand.com');
+    assert.match(fresh[0].subject, /Goodbye Punchbowl/);
+    assert.match(String(fresh[0].text), /Time to retire the old invites/);
+    assert.equal(fresh[0].meta && fresh[0].meta.kind, 'announcement_test');
+  });
+
+  it('sends an announcement only to specific selected players', async () => {
+    const c = new Client();
+    let page = await c.get('/login');
+    await c.post('/login', { _csrf: csrfFrom(page.text), email: 'eric@example.com', password: 'test-password-123', next: '/' });
+    page = await c.get('/announce');
+    const mike = await svc.getPlayerByEmail('mike@example.com');
+    const dave = await svc.getPlayerByEmail('dave@example.com');
+    const before = await require('../src/db').getDb().all("SELECT id FROM job_logs WHERE job_type = 'email'");
+    const beforeIds = new Set(before.map((l) => l.id));
+    const body = new URLSearchParams();
+    body.set('_csrf', csrfFrom(page.text));
+    body.set('audience', 'selected');
+    body.set('subject', 'Just Mike and Dave');
+    body.set('body', 'See you Monday.');
+    body.append('player_ids', String(mike.id));
+    body.append('player_ids', String(dave.id));
+    const sent = await c.post('/announce/send', body);
+    assert.equal(sent.res.status, 302);
+    assert.equal(sent.res.headers.get('location'), '/announce');
+    const again = await c.get('/announce');
+    assert.match(again.text, /Announcement sent/);
+    assert.match(again.text, /Just Mike and Dave/);
+    const logs = await require('../src/db').getDb().all("SELECT * FROM job_logs WHERE job_type = 'email'");
+    const fresh = logs.filter((l) => !beforeIds.has(l.id)).map((l) => JSON.parse(l.payload));
+    assert.deepEqual(fresh.map((p) => p.to).sort(), ['dave@example.com', 'mike@example.com']);
+    assert.ok(fresh.every((p) => p.meta && p.meta.kind === 'announcement'));
+  });
+
+  it('rejects a specific-player announcement when nobody is checked', async () => {
+    const c = new Client();
+    let page = await c.get('/login');
+    await c.post('/login', { _csrf: csrfFrom(page.text), email: 'eric@example.com', password: 'test-password-123', next: '/' });
+    page = await c.get('/announce');
+    const sent = await c.post('/announce/send', {
+      _csrf: csrfFrom(page.text),
+      audience: 'selected',
+      subject: 'Empty list',
+      body: 'Should not go out.',
+    });
+    assert.equal(sent.res.status, 302);
+    const loc = sent.res.headers.get('location');
+    assert.match(loc, /^\/announce\?/);
+    const decoded = decodeURIComponent(loc.replace(/\+/g, ' '));
+    assert.match(decoded, /audience=selected/);
+    assert.match(decoded, /subject=Empty list/);
+    assert.match(decoded, /body=Should not go out/);
+    const again = await c.get(loc);
+    assert.match(again.text, /Select at least one player/);
+    assert.match(again.text, /Empty list/);
+    assert.match(again.text, /Should not go out/);
+    assert.match(again.text, /No players selected/);
+  });
+
+  it('preserves subject, body, and selected recipients on preview', async () => {
+    const c = new Client();
+    let page = await c.get('/login');
+    await c.post('/login', { _csrf: csrfFrom(page.text), email: 'eric@example.com', password: 'test-password-123', next: '/' });
+    page = await c.get('/announce');
+    const chris = await svc.getPlayerByEmail('chris@example.com');
+    const body = new URLSearchParams();
+    body.set('_csrf', csrfFrom(page.text));
+    body.set('audience', 'selected');
+    body.set('subject', 'Preview keepers');
+    body.set('body', 'Still here after preview.');
+    body.set('test_email', 'eric@example.com');
+    body.append('player_ids', String(chris.id));
+    const previewed = await c.post('/announce/preview', body);
+    assert.equal(previewed.res.status, 302);
+    const loc = previewed.res.headers.get('location');
+    const again = await c.get(loc);
+    assert.equal(again.res.status, 200);
+    assert.match(again.text, /Preview keepers/);
+    assert.match(again.text, /Still here after preview/);
+    assert.match(again.text, /value="eric@example.com"/);
+    assert.match(again.text, new RegExp('name="player_ids" value="' + chris.id + '"[^>]*checked'));
+    assert.match(again.text, /Chris · chris@example.com/);
+    assert.match(again.text, /<strong>1<\/strong> recipient/);
   });
 
   it('lets the organizer set a password through a one-time setup link', async () => {

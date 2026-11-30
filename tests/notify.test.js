@@ -83,13 +83,22 @@ describe('email templates', () => {
     });
     assert.match(built.subject, /you're invited for Monday, November 30, 2026/);
     assert.match(built.text, /7:30 PM–10:00 PM/);
-    assert.match(built.text, /Eric's house/);
+    assert.match(built.text, /Where: Eric's house/);
     assert.match(built.text, /Yes: https:\/\/rsvp\.example\/rsvp\/tok\?choice=yes/);
     assert.match(built.html, /choice=yes/);
     assert.match(built.html, />Yes</);
     assert.match(built.html, />No</);
     assert.match(built.html, />Maybe</);
-    assert.match(built.html, /Eric&#39;s house/);
+    assert.match(built.html, /<strong>Where: Eric&#39;s house<\/strong>/);
+    const withoutVenue = mail.invite({
+      groupName: 'Poker Group',
+      dateLabel: 'Monday, November 30, 2026',
+      startLabel: '7:30 PM',
+      endLabel: '10:00 PM',
+      rsvpUrl: 'https://rsvp.example/rsvp/tok',
+    });
+    assert.doesNotMatch(withoutVenue.text, /Where:/);
+    assert.doesNotMatch(withoutVenue.html, /Where:/);
   });
 
   it('includes public group messages in reminder and game-day summary', () => {
@@ -104,6 +113,8 @@ describe('email templates', () => {
       noUrl: 'https://x/y?choice=no',
       maybeUrl: 'https://x/y?choice=maybe',
     });
+    assert.match(reminder.text, /Where: Eric's house/);
+    assert.match(reminder.html, /<strong>Where: Eric&#39;s house<\/strong>/);
     assert.match(reminder.text, /Bringing chips/);
     assert.match(reminder.html, /Bringing chips/);
     const summary = mail.gameDaySummary({
@@ -118,6 +129,8 @@ describe('email templates', () => {
       publicMessages: ['Mike: Bringing chips'],
       whosUrl: 'https://x/y/whos',
     });
+    assert.match(summary.text, /Where: Eric's house/);
+    assert.match(summary.html, /<strong>Where: Eric&#39;s house<\/strong>/);
     assert.match(summary.text, /Who's in/);
     assert.match(summary.text, /Mike \+1/);
     assert.match(summary.html, /Bringing chips/);

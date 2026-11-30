@@ -48,19 +48,21 @@ function detailsText({ dateLabel, timeLabel, venue }) {
   let out = '';
   if (dateLabel) out += dateLabel + '\n';
   if (timeLabel) out += timeLabel + '\n';
-  if (venue) out += venue + '\n';
+  if (venue) out += 'Where: ' + venue + '\n';
   return out;
 }
 
 function detailsHtml({ dateLabel, timeLabel, venue }) {
   const rows = [];
-  if (dateLabel) rows.push(dateLabel);
-  if (timeLabel) rows.push(timeLabel);
-  if (venue) rows.push(venue);
+  if (dateLabel) rows.push(escapeHtml(dateLabel));
+  if (timeLabel) rows.push(escapeHtml(timeLabel));
+  if (venue) {
+    rows.push('<strong>Where: ' + escapeHtml(venue) + '</strong>');
+  }
   if (!rows.length) return '';
   return (
-    '<p style="margin:0 0 16px;font-size:16px;line-height:1.5;color:#1a1a1a;">' +
-    rows.map(escapeHtml).join('<br>\n') +
+    '<p style="margin:0 0 16px;font-size:16px;line-height:1.55;color:#1a1a1a;">' +
+    rows.join('<br>\n') +
     '</p>'
   );
 }

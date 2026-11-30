@@ -13,7 +13,7 @@
         <strong>Game:</strong> <%= formatNiceDate(game.game_date) %><br />
         <strong>Time:</strong> <%= formatTime12(game.start_time) %>–<%= formatTime12(game.end_time) %><br />
         <% if (typeof venue !== 'undefined' && venue) { %>
-          <strong>Venue:</strong> <span id="whos-game-venue"><%= venue %></span><br />
+          <strong>Where:</strong> <span id="whos-game-venue"><%= venue %></span><br />
         <% } %>
         <% if (game.status === 'cancelled') { %>
           <span class="status-pill cancelled">Cancelled</span>
@@ -28,12 +28,12 @@
         <% } %>
       </p>
       <div style="overflow-x:auto">
-        <table>
+        <table id="whos-table">
           <thead>
             <tr>
               <th scope="col">Player</th>
-              <th scope="col">Status</th>
-              <th scope="col">Coming</th>
+              <th class="col-center" scope="col">Status</th>
+              <th class="col-center" scope="col">Coming</th>
               <th scope="col">Public message</th>
             </tr>
           </thead>
@@ -41,8 +41,8 @@
             <% view.rows.forEach(function (row) { %>
               <tr>
                 <td><%= row.name %></td>
-                <td><%= row.status === 'unanswered' ? '—' : row.status %></td>
-                <td><%= row.coming != null ? row.coming : '—' %></td>
+                <td class="col-center"><span class="rsvp-cell-text is-<%= row.status %>"><%= row.status === 'unanswered' ? '—' : row.status %></span></td>
+                <td class="col-center"><%= row.coming != null ? row.coming : '—' %></td>
                 <td><%= row.publicMessage || '—' %></td>
               </tr>
             <% }) %>

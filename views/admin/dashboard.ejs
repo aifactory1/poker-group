@@ -7,9 +7,12 @@
     <% } else { %>
       <p id="dash-game-summary">
         <strong>Game:</strong> <%= formatNiceDate(game.game_date) %><br />
-        <strong>Time:</strong> <%= formatTime12(game.start_time) %>–<%= formatTime12(game.end_time) %>
+        <strong>Time:</strong> <%= formatTime12(game.start_time) %>–<%= formatTime12(game.end_time) %><br />
+        <strong>Where:</strong>
         <% if (typeof venue !== 'undefined' && venue) { %>
-          <br /><strong>Venue:</strong> <span id="dash-game-venue"><%= venue %></span>
+          <span id="dash-game-venue"><%= venue %></span>
+        <% } else { %>
+          <span id="dash-game-venue" class="muted">Not set (<a href="/settings">set in Settings</a>)</span>
         <% } %>
       </p>
       <% if (game.status === 'cancelled') { %>
@@ -59,8 +62,8 @@
           <thead>
             <tr>
               <th scope="col">Player</th>
-              <th scope="col">RSVP</th>
-              <th scope="col">Party size</th>
+              <th class="col-center" scope="col">RSVP</th>
+              <th class="col-center" scope="col">Party size</th>
               <th scope="col">Message</th>
             </tr>
           </thead>
@@ -70,7 +73,7 @@
               <% var currentLabel = row.status === 'unanswered' ? 'no reply yet' : row.status; %>
               <tr>
                 <td><%= row.player.name %></td>
-                <td>
+                <td class="col-center">
                   <% if (canOverride) { %>
                     <button
                       type="button"
@@ -88,7 +91,7 @@
                     <span class="rsvp-cell-text is-<%= row.status %>"><%= statusLabel %></span>
                   <% } %>
                 </td>
-                <td><%= row.status === 'yes' ? row.coming : '—' %></td>
+                <td class="col-center"><%= row.status === 'yes' ? row.coming : '—' %></td>
                 <td>
                   <% if (row.rsvp && row.rsvp.message) { %>
                     <span class="vis-tag"><%= row.rsvp.message_visibility === 'group' ? 'Group' : 'Organizer only' %></span>

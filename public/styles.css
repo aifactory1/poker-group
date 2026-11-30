@@ -114,6 +114,7 @@
     table { width: 100%; border-collapse: collapse; font-size: .92rem; }
     th, td { text-align: left; padding: .55rem .45rem; border-bottom: 1px solid #e6decc; vertical-align: top; }
     th { font-size: .78rem; text-transform: uppercase; letter-spacing: .04em; color: #666; }
+    th.col-center, td.col-center { text-align: center; }
     .btn {
       appearance: none; border: none; border-radius: 10px; padding: .55rem .95rem;
       font: inherit; font-weight: 700; font-size: .9rem; cursor: pointer;

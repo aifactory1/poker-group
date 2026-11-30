@@ -153,8 +153,8 @@ describe('HTTP flows', () => {
     const chris = await svc.getPlayerByEmail('chris@example.com');
     let page = await c.get('/rsvp/' + chris.rsvp_token);
     assert.equal(page.res.status, 200);
-    assert.match(page.text, /Game: /);
-    assert.match(page.text, /Time: 7:30 PM–10:00 PM/);
+    assert.match(page.text, /<strong>Game:<\/strong>/);
+    assert.match(page.text, /<strong>Time:<\/strong> 7:30 PM–10:00 PM/);
     assert.doesNotMatch(page.text, /Time:[^<]*America\/Phoenix/);
 
     assert.match(page.text, /Add a guest or message/);
@@ -203,6 +203,16 @@ describe('HTTP flows', () => {
     assert.match(whos.text, /Bringing two/);
     assert.match(whos.text, /Hosting as usual\./);
     assert.doesNotMatch(whos.text, /Might be late/); // organizer-only
+    assert.doesNotMatch(page.text, /id="rsvp-game-venue"/);
+    assert.doesNotMatch(page.text, /Not set \(set in Settings\)/);
+    assert.doesNotMatch(whos.text, /id="whos-game-venue"/);
+    assert.doesNotMatch(whos.text, /Not set/);
+    assert.doesNotMatch(whos.text, /set in Settings/);
+    assert.match(whos.text, /<th class="col-center" scope="col">Status</);
+    assert.match(whos.text, /<th class="col-center" scope="col">Coming</);
+    assert.doesNotMatch(whos.text, /<th class="col-center" scope="col">Player</);
+    assert.doesNotMatch(whos.text, /<th class="col-center" scope="col">Public message</);
+    assert.match(whos.text, /class="rsvp-cell-text is-yes"/);
   });
 
   it('rejects an unknown RSVP token', async () => {
@@ -229,6 +239,12 @@ describe('HTTP flows', () => {
 
     const header = await c.get('/');
     assert.doesNotMatch(header.text, /Nickel-dime Mondays/);
+    assert.match(header.text, /<th class="col-center" scope="col">RSVP</);
+    assert.match(header.text, /<th class="col-center" scope="col">Party size</);
+    assert.doesNotMatch(header.text, /<th class="col-center" scope="col">Player</);
+    assert.doesNotMatch(header.text, /<th class="col-center" scope="col">Message</);
+    assert.match(header.text, /id="dash-game-venue"/);
+    assert.match(header.text, /Not set \(<a href="\/settings">set in Settings<\/a>\)/);
 
     const players = await c.get('/players');
     assert.doesNotMatch(players.text, />New link</);
@@ -304,9 +320,11 @@ describe('HTTP flows', () => {
     const sam = await svc.getPlayerByEmail('sam@example.com');
     page = await c.get('/');
     assert.match(page.text, /Eric&#39;s house|Eric's house/);
+    assert.match(page.text, /Where:/);
+    assert.doesNotMatch(page.text, /Not set/);
     assert.match(page.text, /<th scope="col">Player</);
-    assert.match(page.text, /<th scope="col">RSVP</);
-    assert.match(page.text, /<th scope="col">Party size</);
+    assert.match(page.text, /<th class="col-center" scope="col">RSVP</);
+    assert.match(page.text, /<th class="col-center" scope="col">Party size</);
     assert.match(page.text, /<th scope="col">Message</);
     assert.match(page.text, /class="rsvp-cell-btn/);
     assert.match(page.text, /id="rsvp-editor"/);
@@ -345,9 +363,17 @@ describe('HTTP flows', () => {
     assert.match(rsvp.text, /Cancelled/);
     assert.match(rsvp.text, /Only two can make it/);
     assert.doesNotMatch(rsvp.text, /id="rsvp-form"/);
+    assert.match(rsvp.text, /id="rsvp-game-venue"/);
+    assert.match(rsvp.text, /Where:/);
+    assert.match(rsvp.text, /Eric&#39;s house|Eric's house/);
     const whos = await guest.get('/rsvp/' + token + '/whos');
     assert.match(whos.text, /Cancelled/);
+    assert.match(whos.text, /Where:/);
+    assert.match(whos.text, /id="whos-game-venue"/);
     assert.match(whos.text, /Eric&#39;s house|Eric's house/);
+    assert.match(whos.text, /<th class="col-center" scope="col">Status</);
+    assert.match(whos.text, /<th class="col-center" scope="col">Coming</);
+    assert.match(whos.text, /class="rsvp-cell-text is-/);
 
     page = await c.get('/');
     const reinstate = await c.post('/dashboard/reinstate', { _csrf: csrfFrom(page.text) });

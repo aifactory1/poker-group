@@ -9,6 +9,7 @@ const {
   addDaysISO,
   weekdayUTC,
   formatNiceDate,
+  formatShortDate,
   formatTime12,
   phoenixDateTime,
   daysInMonth,
@@ -943,8 +944,21 @@ async function listAnnouncements(limit = 20) {
   return await getDb().all('SELECT * FROM announcements ORDER BY id DESC LIMIT ?', [limit]);
 }
 
+async function immediateUpcomingMonday(now = new Date()) {
+  const monday = upcomingMondayOnOrAfter(todayISO(now));
+  return await ensureGameNight(monday);
+}
+
 async function runInviteJob(now = new Date(), opts = {}) {
-  const game = await nextScheduledGame(todayISO(now));
+  let game;
+  if (!opts.force) {
+    game = await immediateUpcomingMonday(now);
+    if (isOffGame(game) || game.status !== 'scheduled') {
+      return { ok: false, reason: alreadyOffReason(game, 'invite'), game, count: 0 };
+    }
+  } else {
+    game = await nextScheduledGame(todayISO(now));
+  }
   if (!game) return { ok: false, reason: 'No upcoming scheduled game' };
   if (!opts.force) {
     const claimed = await claimJobRun('invite', game.id, 'sent');
@@ -974,9 +988,17 @@ async function runInviteJob(now = new Date(), opts = {}) {
 }
 
 async function runReminderJob(now = new Date(), opts = {}) {
-  const facing = await nextPlayerFacingGame(todayISO(now));
-  if (isOffGame(facing)) return { ok: false, reason: alreadyOffReason(facing, 'reminder'), game: facing };
-  const game = await nextScheduledGame(todayISO(now));
+  let game;
+  if (!opts.force) {
+    game = await immediateUpcomingMonday(now);
+    if (isOffGame(game) || game.status !== 'scheduled') {
+      return { ok: false, reason: alreadyOffReason(game, 'reminder'), game, count: 0, publicMessages: [] };
+    }
+  } else {
+    const facing = await nextPlayerFacingGame(todayISO(now));
+    if (isOffGame(facing)) return { ok: false, reason: alreadyOffReason(facing, 'reminder'), game: facing };
+    game = await nextScheduledGame(todayISO(now));
+  }
   if (!game) return { ok: false, reason: 'No upcoming scheduled game' };
   if (!opts.force) {
     const claimed = await claimJobRun('reminder', game.id, 'sent');
@@ -1125,6 +1147,117 @@ async function runAutoCancelJob(now = new Date(), opts = {}) {
   return { ok: true, cancelled: true, game: cancelled, tally: t, delivery };
 }
 
+
+function announceDraftUrl({ subject, body, audience = 'all' }) {
+  const params = new URLSearchParams({
+    audience: audience || 'all',
+    subject: subject || '',
+    body: body || '',
+  });
+  return config.baseUrl + '/announce?' + params.toString();
+}
+
+function calendarGameUrl(iso) {
+  const date = String(iso);
+  const parts = date.split('-');
+  const year = parts[0];
+  const month = String(Number(parts[1]) || 1);
+  return config.baseUrl + '/calendar?year=' + year + '&month=' + month + '&date=' + encodeURIComponent(date) + '#cal-details';
+}
+
+function skippedMondayAnnounceDraft(game) {
+  const dateLabel = formatNiceDate(game.game_date);
+  const reason = game.skip_reason || 'skipped';
+  const subject = 'No poker this Monday (' + dateLabel + ')';
+  const body =
+    'Hi everyone,\n\n' +
+    "Quick heads-up that we're off this Monday, " + dateLabel + ' (' + reason + "). We'll pick back up the following Monday.\n\n" +
+    'See you next time!';
+  return {
+    subject,
+    body,
+    url: announceDraftUrl({ subject, body, audience: 'all' }),
+  };
+}
+
+async function organizerPingEmails(forDate) {
+  const emails = await organizerNotifyEmails();
+  const seen = new Set(emails.map((e) => e.toLowerCase()));
+  if (!forDate) return emails;
+  const rows = await getDb().all(
+    `SELECT a.email AS admin_email, p.email AS player_email
+     FROM temp_organizer_grants g
+     JOIN players p ON p.id = g.player_id
+     LEFT JOIN admin_users a ON a.id = g.admin_user_id
+     WHERE g.revoked_at IS NULL AND g.starts_on <= ? AND g.ends_on >= ?`,
+    [forDate, forDate]
+  );
+  for (const r of rows || []) {
+    const email = String(r.admin_email || r.player_email || '').trim();
+    const key = email.toLowerCase();
+    if (!email || seen.has(key)) continue;
+    seen.add(key);
+    emails.push(email);
+  }
+  return emails;
+}
+
+async function runSkippedMondayCheckJob(now = new Date(), opts = {}) {
+  const game = await immediateUpcomingMonday(now);
+  if (!game || game.status !== 'skipped') {
+    return { ok: true, skipped: true, sent: false, reason: 'Upcoming Monday is not skipped', game, count: 0 };
+  }
+  if (!opts.force) {
+    const claimed = await claimJobRun('skipped_monday_ping', game.id, 'sent');
+    if (!claimed) return { ok: true, skipped: true, sent: false, reason: 'Already sent for this game', game, count: 0 };
+  } else {
+    await claimJobRun('skipped_monday_ping', game.id, 'sent');
+  }
+  const st = await getSettings();
+  const emails = await organizerPingEmails(game.game_date);
+  const draft = skippedMondayAnnounceDraft(game);
+  const calendarUrl = calendarGameUrl(game.game_date);
+  const reason = game.skip_reason || 'skipped';
+  const built = mail.skippedMondayPing({
+    groupName: st.group_name,
+    dateLabel: formatNiceDate(game.game_date),
+    shortDateLabel: formatShortDate(game.game_date),
+    reason,
+    announceUrl: draft.url,
+    calendarUrl,
+  });
+  const records = [];
+  for (const to of emails) {
+    records.push(await notify.sendEmail({
+      to,
+      subject: built.subject,
+      text: built.text,
+      html: built.html,
+      meta: { kind: 'skipped_monday_ping', gameId: game.id },
+    }));
+  }
+  const delivery = notify.deliveryCounts(records);
+  await notify.log('skipped_monday_ping', {
+    gameId: game.id,
+    game_date: game.game_date,
+    reason,
+    recipients: emails,
+    announceUrl: draft.url,
+    calendarUrl,
+    forced: !!opts.force,
+    ...delivery,
+  });
+  return {
+    ok: true,
+    sent: true,
+    game,
+    count: emails.length,
+    recipients: emails,
+    draft,
+    calendarUrl,
+    delivery,
+  };
+}
 
 function displayFirstName(name) {
   const s = String(name || '').trim();
@@ -1393,6 +1526,8 @@ module.exports = {
   runReminderJob,
   runGameDaySummaryJob,
   runAutoCancelJob,
+  runSkippedMondayCheckJob,
+  skippedMondayAnnounceDraft,
   publicMessageLines,
   holidaySkipReason,
   displayFirstName,

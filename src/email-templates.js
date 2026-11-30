@@ -116,7 +116,8 @@ function messagesHtml(lines) {
   );
 }
 
-function wrap({ title, preheader, bodyHtml }) {
+function wrap({ title, preheader, bodyHtml, groupName }) {
+  const brand = groupName || 'Poker Group';
   const preview = preheader ? escapeHtml(preheader) : '';
   return (
     '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">' +
@@ -132,7 +133,7 @@ function wrap({ title, preheader, bodyHtml }) {
     '<tr><td align="center">' +
     '<table role="presentation" width="560" cellspacing="0" cellpadding="0" style="max-width:560px;width:100%;">' +
     '<tr><td style="padding:0 8px 16px;font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;' +
-    'font-size:20px;font-weight:700;color:#f7f1e3;letter-spacing:.02em;">Poker Group</td></tr>' +
+    'font-size:20px;font-weight:700;color:#f7f1e3;letter-spacing:.02em;">' + escapeHtml(brand) + '</td></tr>' +
     '<tr><td style="background:#fffef8;border-radius:14px;padding:28px 24px;' +
     'font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;color:#1a1a1a;">' +
     bodyHtml +
@@ -175,6 +176,7 @@ function invite(data) {
     detailsText(detailsFrom(data, timeLabel)) +
     '\n' + rsvpTextLinks(data);
   const html = wrap({
+    groupName: group,
     title: subject,
     preheader: 'RSVP for ' + data.dateLabel,
     bodyHtml:
@@ -195,6 +197,7 @@ function reminder(data) {
     messagesText(data.publicMessages) +
     '\n' + rsvpTextLinks(data);
   const html = wrap({
+    groupName: group,
     title: subject,
     preheader: 'Please RSVP for ' + data.dateLabel,
     bodyHtml:
@@ -229,6 +232,7 @@ function gameDaySummary(data) {
       '</p>'
     : '';
   const html = wrap({
+    groupName: group,
     title: subject,
     preheader: confirmed,
     bodyHtml:
@@ -254,6 +258,7 @@ function autoCancel(data) {
     data.yesPeople +
     '.\n';
   const html = wrap({
+    groupName: group,
     title: subject,
     preheader: 'Tonight\'s game is cancelled',
     bodyHtml: heading('Game cancelled') + para(text.trim()),
@@ -269,6 +274,7 @@ function cancel(data) {
     (data.reason ? 'Reason: ' + data.reason + '\n' : '') +
     (data.cancelledBy ? 'Cancelled by ' + data.cancelledBy + '.\n' : '');
   const html = wrap({
+    groupName: group,
     title: subject,
     preheader: 'The ' + data.dateLabel + ' game has been cancelled',
     bodyHtml: heading('Game cancelled') + para(lines.trim()),
@@ -285,6 +291,7 @@ function reinstate(data) {
     detailsText(detailsFrom(data, timeLabel)) +
     '\n' + rsvpTextLinks(data);
   const html = wrap({
+    groupName: group,
     title: subject,
     preheader: 'The ' + data.dateLabel + ' game is on again',
     bodyHtml:
@@ -304,6 +311,7 @@ function announcement(data) {
     : '';
   const text = gameLine + String(data.body || '') + (data.body && !String(data.body).endsWith('\n') ? '\n' : '');
   const html = wrap({
+    groupName: group,
     title: subject,
     preheader: String(data.body || subject).replace(/\s+/g, ' ').slice(0, 90),
     bodyHtml:
@@ -325,6 +333,7 @@ function privateMessage(data) {
     data.message +
     '\n';
   const html = wrap({
+    groupName: group,
     title: subject,
     preheader: 'Private message from ' + data.playerName,
     bodyHtml:
@@ -341,9 +350,36 @@ function testEmail(data) {
   const subject = group + ' — test email';
   const text = 'This is a test from ' + group + '. If you received this, email is working.\n';
   const html = wrap({
+    groupName: group,
     title: subject,
     preheader: 'Email is working',
     bodyHtml: heading('Test email') + para('This is a test from ' + group + '. If you received this, email is working.'),
+  });
+  return { subject, text, html };
+}
+
+
+function skippedMondayPing(data) {
+  const group = data.groupName || 'Poker Group';
+  const dateLabel = data.shortDateLabel || data.dateLabel || '';
+  const reason = data.reason || 'skipped';
+  const subject = group + ' — No game scheduled for ' + dateLabel + ' (' + reason + ')';
+  const text =
+    dateLabel + ' is currently skipped (' + reason + ').\n\n' +
+    'No Friday invite will go out unless you change this.\n\n' +
+    'Send "No game this Monday" announcement:\n' + (data.announceUrl || '') + '\n\n' +
+    'Play anyway (open on Calendar):\n' + (data.calendarUrl || '') + '\n';
+  const html = wrap({
+    groupName: group,
+    title: subject,
+    preheader: 'No game scheduled for ' + dateLabel,
+    bodyHtml:
+      heading('No game scheduled') +
+      para(dateLabel + ' is currently skipped (' + reason + '). No Friday invite will go out unless you change this.') +
+      '<p style="margin:20px 0 8px;">' +
+      button(data.announceUrl, 'Send "No game this Monday" announcement', '#0f5c38') +
+      button(data.calendarUrl, 'Play anyway (open on Calendar)', '#1a237e') +
+      '</p>',
   });
   return { subject, text, html };
 }
@@ -359,4 +395,5 @@ module.exports = {
   announcement,
   privateMessage,
   testEmail,
+  skippedMondayPing,
 };

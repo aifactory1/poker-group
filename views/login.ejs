@@ -2,7 +2,7 @@
 <div class="login-wrap" style="padding:0 0 2rem">
   <div class="card login-card">
     <h2>Organizer login</h2>
-    <p class="muted">Sign in to manage Poker Group. Player RSVP links do not need an account.</p>
+    <p class="muted">Sign in to manage <%= groupName %>. Player RSVP links do not need an account.</p>
     <form method="post" action="/login">
       <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
       <input type="hidden" name="next" value="<%= next %>" />

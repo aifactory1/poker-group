@@ -397,7 +397,15 @@ async function sendSms({ to, text, meta }) {
 
 async function sendTestEmail(to) {
   const templates = require('./email-templates');
-  const built = templates.testEmail({ groupName: 'Poker Group' });
+  let groupName = 'Poker Group';
+  try {
+    const st = await require('./services').getSettings();
+    const name = st && st.group_name != null ? String(st.group_name).trim() : '';
+    if (name) groupName = name;
+  } catch {
+    // Settings may be unavailable in a narrow test setup.
+  }
+  const built = templates.testEmail({ groupName });
   const target = String(to || config.emailTestTo || '').trim();
   if (!target) {
     return { ok: false, error: 'No address to send to.' };

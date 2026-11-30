@@ -49,7 +49,7 @@
             <label class="field">Who can see this message?
               <select name="message_visibility" id="rsvp-visibility" aria-label="Message visibility">
                 <option value="organizer" <%= !rsvp || rsvp.message_visibility !== 'group' ? 'selected' : '' %>>Only the organizer</option>
-                <option value="group" <%= rsvp && rsvp.message_visibility === 'group' ? 'selected' : '' %>>Everyone in Poker Group</option>
+                <option value="group" <%= rsvp && rsvp.message_visibility === 'group' ? 'selected' : '' %>>Everyone in <%= groupName %></option>
               </select>
             </label>
             <div class="row-actions" id="extras-save-wrap">

@@ -387,8 +387,9 @@ function announceFormParams(source = {}) {
 router.get('/announce', async (req, res) => {
   const game = await svc.nextScheduledGame();
   const audience = req.query.audience || 'yes';
-  const subject = req.query.subject || 'Poker Group update';
-  const body = req.query.body || 'Hey everyone — quick note from Poker Group.';
+  const groupName = res.locals.groupName || 'Poker Group';
+  const subject = req.query.subject != null ? String(req.query.subject) : (groupName + ' update');
+  const body = req.query.body != null ? String(req.query.body) : ('Hey everyone — quick note from ' + groupName + '.');
   const playerIds = svc.normalizePlayerIds(req.query.player_ids);
   const players = await svc.listPlayers({ includeInactive: false });
   const preview = await svc.previewAnnouncement({
@@ -557,11 +558,14 @@ router.post('/settings/job/:kind', auth.requireOwner, async (req, res) => {
   else if (kind === 'reminder') result = await svc.runReminderJob(new Date(), force);
   else if (kind === 'game-day-summary') result = await svc.runGameDaySummaryJob(new Date(), force);
   else if (kind === 'auto-cancel') result = await svc.runAutoCancelJob(new Date(), force);
+  else if (kind === 'skipped-monday-check') result = await svc.runSkippedMondayCheckJob(new Date(), force);
   else {
     req.flash('error', 'Unknown job.');
     return res.redirect('/settings');
   }
   if (!result.ok) {
+    req.flash('info', result.reason || 'No action taken.');
+  } else if (kind === 'skipped-monday-check' && !result.sent) {
     req.flash('info', result.reason || 'No action taken.');
   } else if (kind === 'auto-cancel') {
     if (result.cancelled) req.flash('ok', notifiedFlash('Game auto-cancelled.', result.delivery));

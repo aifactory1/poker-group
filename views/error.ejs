@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title><%= title %> — Poker Group</title>
+  <title><%= title %> — <%= typeof groupName !== 'undefined' ? groupName : 'Poker Group' %></title>
   <link rel="stylesheet" href="/static/styles.css?v=<%= typeof assetVersion !== 'undefined' ? assetVersion : '1' %>" />
 </head>
 <body>
@@ -12,7 +12,7 @@
       <div class="brand">
         <div class="chip" aria-hidden="true">♠</div>
         <div>
-          <h1>Poker Group</h1>
+          <h1><%= typeof groupName !== 'undefined' ? groupName : 'Poker Group' %></h1>
           <p>Something went wrong</p>
         </div>
       </div>

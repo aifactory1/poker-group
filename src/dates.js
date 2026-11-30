@@ -67,6 +67,16 @@ function formatNiceDate(iso) {
   });
 }
 
+/** Short label like "Mon, Mar 22". */
+function formatShortDate(iso) {
+  return parseISODate(iso).toLocaleDateString('en-US', {
+    timeZone: 'UTC',
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  });
+}
+
 function formatTime12(hhmm) {
   if (!hhmm) return '';
   const parts = String(hhmm).split(':').map(Number);
@@ -117,6 +127,7 @@ module.exports = {
   nowTimeHHMM,
   upcomingMondayOnOrAfter,
   formatNiceDate,
+  formatShortDate,
   formatTime12,
   weekdayName,
   phoenixDateTime,

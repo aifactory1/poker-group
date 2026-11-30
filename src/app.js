@@ -79,6 +79,9 @@ function createApp() {
       }
       const svc = require('./services');
       const { formatNiceDate } = require('./dates');
+      const settings = await svc.getSettings();
+      const groupName = settings && settings.group_name != null ? String(settings.group_name).trim() : '';
+      res.locals.groupName = groupName || 'Poker Group';
       res.locals.tempOrganizerBanner = await svc.currentTempOrganizerBanner();
       res.locals.formatNiceDate = formatNiceDate;
     } catch (err) {

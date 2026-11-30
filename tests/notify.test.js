@@ -286,6 +286,7 @@ describe('job idempotency and test email', () => {
     jobs.lastRunKey.reminder = '';
     jobs.lastRunKey.auto_cancel = '';
     jobs.lastRunKey.game_day_summary = '';
+    jobs.lastRunKey.skipped_monday_ping = '';
     await closeTestDatabase();
   });
   afterEach(() => {
@@ -493,6 +494,117 @@ describe('Resend pacing, retries, cancel delivery, and cancelled-game skips', ()
     assert.match(line.summary, /cancel_game/);
     assert.match(line.summary, /sent/);
     assert.doesNotMatch(line.payload, /<!DOCTYPE html/);
+  });
+
+  it('does not send next week\'s invite or reminder early when this Monday is skipped', async () => {
+    setEnv({});
+    const monday = '2027-03-22';
+    const nextMonday = '2027-03-29';
+    const skipped = await svc.ensureGameNight(monday);
+    assert.equal(skipped.status, 'skipped');
+    const following = await svc.ensureGameNight(nextMonday);
+    if (following.status !== 'scheduled') await svc.restoreGame(nextMonday);
+
+    const before = await getDb().all("SELECT id FROM job_logs WHERE job_type = 'email'");
+    const beforeIds = new Set(before.map((l) => l.id));
+
+    const friday = new Date('2027-03-19T10:05:00-07:00');
+    const invite = await svc.runInviteJob(friday);
+    assert.equal(invite.ok, false);
+    assert.match(invite.reason, /already skipped; no invite sent/);
+    assert.equal(invite.game.game_date, monday);
+
+    jobs.lastRunKey.invite = '';
+    await jobs.tick(friday);
+    await jobs.tick(friday);
+
+    const sunday = new Date('2027-03-21T10:05:00-07:00');
+    const reminder = await svc.runReminderJob(sunday);
+    assert.equal(reminder.ok, false);
+    assert.match(reminder.reason, /already skipped; no reminder sent/);
+    assert.equal(reminder.game.game_date, monday);
+
+    jobs.lastRunKey.reminder = '';
+    await jobs.tick(sunday);
+
+    const logs = await getDb().all("SELECT * FROM job_logs WHERE job_type = 'email'");
+    const fresh = logs.filter((l) => !beforeIds.has(l.id)).map((l) => JSON.parse(l.payload));
+    assert.equal(fresh.filter((p) => p.meta && (p.meta.kind === 'invite' || p.meta.kind === 'reminder')).length, 0);
+    assert.ok(!fresh.some((p) => String(p.subject || '').includes('March 29')));
+  });
+
+  it('sends a Thursday skipped-Monday ping only to organizers, then stays idempotent', async () => {
+    setEnv({});
+    const monday = '2027-03-22';
+    const skipped = await svc.ensureGameNight(monday);
+    assert.equal(skipped.status, 'skipped');
+    const before = await getDb().all("SELECT id FROM job_logs WHERE job_type = 'email'");
+    const beforeIds = new Set(before.map((l) => l.id));
+    const thursday = new Date('2027-03-18T10:05:00-07:00');
+
+    jobs.lastRunKey.skipped_monday_ping = '';
+    await jobs.tick(new Date('2027-03-18T09:59:00-07:00'));
+    let logs = await getDb().all("SELECT * FROM job_logs WHERE job_type = 'email'");
+    assert.equal(logs.filter((l) => !beforeIds.has(l.id)).length, 0);
+
+    const first = await svc.runSkippedMondayCheckJob(thursday);
+    assert.equal(first.ok, true);
+    assert.equal(first.sent, true);
+    assert.ok(first.recipients.includes('eric@example.com'));
+    assert.ok(!first.recipients.includes('mike@example.com'));
+    assert.ok(!first.recipients.includes('dave@example.com'));
+    assert.match(first.draft.subject, /No poker this Monday/);
+    assert.match(first.draft.body, /off this Monday/);
+    assert.match(first.draft.url, /\/announce\?/);
+    assert.match(first.calendarUrl, /\/calendar\?year=2027&month=3&date=2027-03-22#cal-details/);
+
+    logs = await getDb().all("SELECT * FROM job_logs WHERE job_type = 'email'");
+    let fresh = logs.filter((l) => !beforeIds.has(l.id)).map((l) => JSON.parse(l.payload));
+    assert.equal(fresh.length, 1);
+    assert.equal(fresh[0].to, 'eric@example.com');
+    assert.equal(fresh[0].meta && fresh[0].meta.kind, 'skipped_monday_ping');
+    assert.match(fresh[0].subject, /No game scheduled for Mon, Mar 22/);
+    assert.match(fresh[0].subject, /Purim/);
+    assert.match(String(fresh[0].text), /\/announce\?/);
+    assert.match(String(fresh[0].text), /audience=all/);
+    assert.match(String(fresh[0].text), /\/calendar\?year=2027&month=3&date=2027-03-22#cal-details/);
+    assert.match(String(fresh[0].html), /Send &quot;No game this Monday&quot; announcement/);
+    assert.match(String(fresh[0].html), /Play anyway \(open on Calendar\)/);
+
+    const again = await svc.runSkippedMondayCheckJob(thursday);
+    assert.equal(again.ok, true);
+    assert.equal(again.sent, false);
+    assert.match(again.reason, /Already sent for this game/);
+    logs = await getDb().all("SELECT * FROM job_logs WHERE job_type = 'email'");
+    fresh = logs.filter((l) => !beforeIds.has(l.id));
+    assert.equal(fresh.length, 1);
+
+    jobs.lastRunKey.skipped_monday_ping = '';
+    await jobs.tick(thursday);
+    logs = await getDb().all("SELECT * FROM job_logs WHERE job_type = 'email'");
+    assert.equal(logs.filter((l) => !beforeIds.has(l.id)).length, 1);
+
+    const job = await getDb().get("SELECT * FROM job_logs WHERE job_type = 'skipped_monday_ping' ORDER BY id DESC LIMIT 1");
+    assert.ok(job);
+    assert.match(String(job.payload), /eric@example.com/);
+  });
+
+  it('does not send a Thursday skip ping when the upcoming Monday is scheduled', async () => {
+    setEnv({});
+    const monday = '2027-04-05';
+    const night = await svc.ensureGameNight(monday);
+    if (night.status !== 'scheduled') await svc.restoreGame(monday);
+    const before = await getDb().all("SELECT id FROM job_logs WHERE job_type IN ('email', 'skipped_monday_ping')");
+    const beforeIds = new Set(before.map((l) => l.id));
+    const thursday = new Date('2027-04-01T10:05:00-07:00');
+    const result = await svc.runSkippedMondayCheckJob(thursday);
+    assert.equal(result.ok, true);
+    assert.equal(result.sent, false);
+    assert.match(result.reason, /not skipped/);
+    jobs.lastRunKey.skipped_monday_ping = '';
+    await jobs.tick(thursday);
+    const logs = await getDb().all("SELECT * FROM job_logs WHERE job_type IN ('email', 'skipped_monday_ping')");
+    assert.equal(logs.filter((l) => !beforeIds.has(l.id)).length, 0);
   });
 
   it('skips reminder, game-day summary, and auto-cancel when the game is already cancelled', async () => {

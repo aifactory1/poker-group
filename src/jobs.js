@@ -17,6 +17,7 @@ let lastRunKey = {
   reminder: '',
   auto_cancel: '',
   game_day_summary: '',
+  skipped_monday_ping: '',
 };
 
 function mark(name, iso, hhmm) {
@@ -42,6 +43,14 @@ async function tick(now = new Date()) {
     const result = await svc.runReminderJob(now);
     mark('reminder', iso, st.remind_time);
     console.log('[jobs] reminder', result.ok ? 'ok count=' + result.count : result.reason);
+  }
+  if (dow === 4 && hhmm >= '10:00' && !already('skipped_monday_ping', iso, '10:00')) {
+    const result = await svc.runSkippedMondayCheckJob(now);
+    mark('skipped_monday_ping', iso, '10:00');
+    if (result && result.sent) console.log('[jobs] skipped-monday ping', 'ok count=' + result.count);
+    else if (result && result.reason && !/not skipped/.test(result.reason)) {
+      console.log('[jobs] skipped-monday ping', result.reason);
+    }
   }
   if (dow === 1 && hhmm >= '09:00' && !already('game_day_summary', iso, '09:00')) {
     const result = await svc.runGameDaySummaryJob(now);

@@ -749,6 +749,70 @@ describe('HTTP flows', () => {
     assert.match(again.text, /<strong>1<\/strong> recipient/);
   });
 
+  it('pre-fills announcement subject, body, and audience from the query string', async () => {
+    const c = new Client();
+    let page = await c.get('/login');
+    await c.post('/login', { _csrf: csrfFrom(page.text), email: 'eric@example.com', password: 'test-password-123', next: '/' });
+    const params = new URLSearchParams({
+      audience: 'all',
+      subject: 'No poker this Monday (Monday, March 22, 2027)',
+      body: "Hi everyone,\n\nQuick heads-up that we're off this Monday, Monday, March 22, 2027 (Holiday: Purim).\n\nSee you next time!",
+    });
+    page = await c.get('/announce?' + params.toString());
+    assert.equal(page.res.status, 200);
+    assert.match(page.text, /No poker this Monday \(Monday, March 22, 2027\)/);
+    assert.match(page.text, /we&#39;re off this Monday, Monday, March 22, 2027/);
+    assert.match(page.text, /value="all"[^>]*selected|selected[^>]*value="all"/);
+    assert.match(page.text, /Everyone in the group/);
+  });
+
+  it('uses the settings group name in the header, RSVP page, and email', async () => {
+    const c = new Client();
+    let page = await c.get('/login');
+    await c.post('/login', { _csrf: csrfFrom(page.text), email: 'eric@example.com', password: 'test-password-123', next: '/' });
+    await svc.updateSettings({ group_name: 'Monday Night Cards' });
+    try {
+      const dash = await c.get('/');
+      assert.equal(dash.res.status, 200);
+      assert.match(dash.text, /<h1>Monday Night Cards<\/h1>/);
+      assert.match(dash.text, /<title>Dashboard — Monday Night Cards<\/title>/);
+      assert.match(dash.text, /Monday Night Cards · Times are America\/Phoenix/);
+
+      const login = await new Client().get('/login');
+      assert.match(login.text, /<h1>Monday Night Cards<\/h1>/);
+      assert.match(login.text, /Sign in to manage Monday Night Cards/);
+
+      const chris = await svc.getPlayerByEmail('chris@example.com');
+      const rsvp = await c.get('/rsvp/' + chris.rsvp_token);
+      assert.equal(rsvp.res.status, 200);
+      assert.match(rsvp.text, /<title>RSVP — Monday Night Cards<\/title>/);
+      assert.match(rsvp.text, /<h1>Monday Night Cards<\/h1>/);
+      assert.match(rsvp.text, /Everyone in Monday Night Cards/);
+
+      const whos = await c.get('/rsvp/' + chris.rsvp_token + '/whos');
+      assert.equal(whos.res.status, 200);
+      assert.match(whos.text, /<title>Who(&#39;|')s playing — Monday Night Cards<\/title>/);
+      assert.match(whos.text, /<h1>Monday Night Cards<\/h1>/);
+
+      const before = await require('../src/db').getDb().all("SELECT id FROM job_logs WHERE job_type = 'email'");
+      const beforeIds = new Set(before.map((l) => l.id));
+      const sent = await svc.sendTestAnnouncement({
+        to: 'eric.inbox@myfavoritehand.com',
+        subject: '',
+        body: 'Checking the new group name.',
+      });
+      assert.match(sent.subject, /Monday Night Cards update/);
+      const logs = await require('../src/db').getDb().all("SELECT * FROM job_logs WHERE job_type = 'email'");
+      const fresh = logs.filter((l) => !beforeIds.has(l.id)).map((l) => JSON.parse(l.payload));
+      assert.equal(fresh.length, 1);
+      assert.match(fresh[0].subject, /Monday Night Cards update/);
+      assert.match(String(fresh[0].text), /Checking the new group name/);
+      assert.match(String(fresh[0].html), />Monday Night Cards<\/td>/);
+    } finally {
+      await svc.updateSettings({ group_name: 'Poker Group' });
+    }
+  });
+
   it('lets the organizer set a password through a one-time setup link', async () => {
 
     const created = await setupToken.ensureSetupToken({ force: true });

@@ -14,6 +14,7 @@ const {
   daysInMonth,
 } = require('./dates');
 const notify = require('./notify');
+const mail = require('./email-templates');
 const { config } = require('./config');
 
 const DEFAULT_SETTINGS = {
@@ -214,6 +215,51 @@ function rsvpUrl(player) {
   return config.baseUrl + '/rsvp/' + player.rsvp_token;
 }
 
+function rsvpChoiceUrls(player) {
+  const base = rsvpUrl(player);
+  return {
+    rsvpUrl: base,
+    yesUrl: base + '?choice=yes',
+    noUrl: base + '?choice=no',
+    maybeUrl: base + '?choice=maybe',
+    whosUrl: base + '/whos',
+  };
+}
+
+function comingLines(tally) {
+  return (tally.rows || [])
+    .filter((r) => r.status === 'yes')
+    .map((r) => (Number(r.coming) > 1 ? r.player.name + ' +' + (Number(r.coming) - 1) : r.player.name));
+}
+
+function gameMailFields(game, settings) {
+  return {
+    groupName: settings.group_name,
+    dateLabel: formatNiceDate(game.game_date),
+    startLabel: formatTime12(game.start_time),
+    endLabel: formatTime12(game.end_time),
+    venue: effectiveVenue(game, settings),
+  };
+}
+
+async function claimJobRun(jobType, gameId, result) {
+  const res = await getDb().run(
+    `INSERT INTO job_runs (job_type, game_night_id, result, created_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT (job_type, game_night_id) DO NOTHING`,
+    [jobType, gameId, result || 'claimed', nowIso()]
+  );
+  return Number(res.changes) > 0;
+}
+
+async function jobRunExists(jobType, gameId) {
+  const row = await getDb().get(
+    'SELECT id FROM job_runs WHERE job_type = ? AND game_night_id = ?',
+    [jobType, gameId]
+  );
+  return !!row;
+}
+
 async function getGameByDate(iso) {
   return await getDb().get('SELECT * FROM game_nights WHERE game_date = ?', [iso]);
 }
@@ -332,20 +378,21 @@ async function nextPlayerFacingGame(fromIso) {
 async function notifyPlayersOfCancellation(game, { reason, cancelledBy } = {}) {
   const players = await listPlayers({ includeInactive: false });
   const st = await getSettings();
-  const subject = st.group_name + ' — game cancelled for ' + formatNiceDate(game.game_date);
-  const text =
-    'The ' + formatNiceDate(game.game_date) + ' game has been cancelled.\n' +
-    (reason ? 'Reason: ' + reason + '\n' : '') +
-    (cancelledBy ? 'Cancelled by ' + cancelledBy + '.\n' : '');
+  const built = mail.cancel({
+    ...gameMailFields(game, st),
+    reason: reason || '',
+    cancelledBy: cancelledBy || '',
+  });
   for (const p of players) {
     await notify.sendEmail({
       to: p.email,
-      subject,
-      text,
+      subject: built.subject,
+      text: built.text,
+      html: built.html,
       meta: { kind: 'cancel', gameId: game.id, playerId: p.id },
     });
     if (p.phone) {
-      await notify.sendSms({ to: p.phone, text, meta: { kind: 'cancel', playerId: p.id } });
+      await notify.sendSms({ to: p.phone, text: built.text, meta: { kind: 'cancel', playerId: p.id } });
     }
   }
   await notify.log('cancel_game', {
@@ -354,9 +401,40 @@ async function notifyPlayersOfCancellation(game, { reason, cancelledBy } = {}) {
     reason: reason || null,
     cancelledBy: cancelledBy || null,
     count: players.length,
-    stub: true,
   });
   return { count: players.length };
+}
+
+async function notifyPlayersOfReinstate(game) {
+  const players = await listPlayers({ includeInactive: false });
+  const st = await getSettings();
+  const fields = gameMailFields(game, st);
+  for (const p of players) {
+    const built = mail.reinstate({ ...fields, ...rsvpChoiceUrls(p) });
+    await notify.sendEmail({
+      to: p.email,
+      subject: built.subject,
+      text: built.text,
+      html: built.html,
+      meta: { kind: 'reinstate', gameId: game.id, playerId: p.id },
+    });
+  }
+  await notify.log('reinstate_game', {
+    gameId: game.id,
+    game_date: game.game_date,
+    count: players.length,
+  });
+  return { count: players.length };
+}
+
+async function reinstateUpcomingGame(iso) {
+  const game = await getGameByDate(iso) || await ensureGameNight(iso);
+  if (game.status !== 'cancelled') {
+    throw Object.assign(new Error('This game is not cancelled.'), { status: 400 });
+  }
+  const restored = await restoreGame(iso);
+  await notifyPlayersOfReinstate(restored);
+  return restored;
 }
 
 async function cancelUpcomingGame(iso, { reason, cancelledBy } = {}) {
@@ -532,19 +610,18 @@ async function notifyForRsvpMessage({ player, game, previous, saved }) {
   if (vis !== 'organizer') return;
   const st = await getSettings();
   const emails = await organizerNotifyEmails();
-  const subject = st.group_name + ' — message from ' + player.name;
-  const text =
-    player.name +
-    ' sent a private message about ' +
-    formatNiceDate(game.game_date) +
-    ':\n\n' +
-    msg +
-    '\n';
+  const built = mail.privateMessage({
+    groupName: st.group_name,
+    playerName: player.name,
+    dateLabel: formatNiceDate(game.game_date),
+    message: msg,
+  });
   for (const to of emails) {
     await notify.sendEmail({
       to,
-      subject,
-      text,
+      subject: built.subject,
+      text: built.text,
+      html: built.html,
       meta: { kind: 'private_message', gameId: game.id, playerId: player.id, visibility: 'organizer' },
     });
   }
@@ -556,7 +633,6 @@ async function notifyForRsvpMessage({ player, game, previous, saved }) {
     message: msg,
     visibility: 'organizer',
     recipients: emails,
-    stub: true,
   });
 }
 
@@ -593,108 +669,123 @@ async function previewAnnouncement({ gameId, audience, subject, body }) {
 async function sendAnnouncement({ gameId, audience, subject, body }) {
   const preview = await previewAnnouncement({ gameId, audience, subject, body });
   const ts = nowIso();
+  const st = await getSettings();
+  const fields = preview.game ? gameMailFields(preview.game, st) : { groupName: st.group_name };
+  const built = mail.announcement({ ...fields, subject: subject || '', body: body || '' });
   const result = await getDb().run(
     `INSERT INTO announcements (game_night_id, audience, subject, body, recipient_count, status, created_at, sent_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    [preview.game ? preview.game.id : null, preview.audience, subject || '', body || '', preview.count, 'sent_stub', ts, ts]
+    [preview.game ? preview.game.id : null, preview.audience, built.subject, body || '', preview.count, 'sent', ts, ts]
   );
   for (const p of preview.recipients) {
     await notify.sendEmail({
       to: p.email,
-      subject: subject || 'Poker Group update',
-      text: body || '',
+      subject: built.subject,
+      text: built.text,
+      html: built.html,
       meta: { kind: 'announcement', playerId: p.id, audience: preview.audience },
     });
   }
-  return { ...preview, id: result.lastInsertRowid, status: 'sent_stub' };
+  return { ...preview, id: result.lastInsertRowid, status: 'sent' };
 }
 
 async function listAnnouncements(limit = 20) {
   return await getDb().all('SELECT * FROM announcements ORDER BY id DESC LIMIT ?', [limit]);
 }
 
-async function runInviteJob(now = new Date()) {
+async function runInviteJob(now = new Date(), opts = {}) {
   const game = await nextScheduledGame(todayISO(now));
   if (!game) return { ok: false, reason: 'No upcoming scheduled game' };
+  if (!opts.force) {
+    const claimed = await claimJobRun('invite', game.id, 'sent');
+    if (!claimed) return { ok: true, skipped: true, reason: 'Already sent for this game', game, count: 0 };
+  } else {
+    await claimJobRun('invite', game.id, 'sent');
+  }
   const players = await listPlayers({ includeInactive: false });
   const st = await getSettings();
-  const subject = st.group_name + ' — you\'re invited for ' + formatNiceDate(game.game_date);
+  const fields = gameMailFields(game, st);
   const sent = [];
   for (const p of players) {
-    const venue = effectiveVenue(game, st);
-    const text =
-      'Game: ' + formatNiceDate(game.game_date) + '\n' +
-      'Time: ' + formatTime12(game.start_time) + '–' + formatTime12(game.end_time) + '\n' +
-      (venue ? 'Where: ' + venue + '\n' : '') +
-      '\nRSVP here (private link): ' + rsvpUrl(p) + '\n';
+    const built = mail.invite({ ...fields, ...rsvpChoiceUrls(p) });
     await notify.sendEmail({
       to: p.email,
-      subject,
-      text,
+      subject: built.subject,
+      text: built.text,
+      html: built.html,
       meta: { kind: 'invite', gameId: game.id, playerId: p.id },
     });
     sent.push(p.email);
   }
-  await notify.log('invite_job', { gameId: game.id, game_date: game.game_date, count: sent.length, stub: true });
-  return { ok: true, game, count: sent.length, recipients: sent, stub: true };
+  await notify.log('invite_job', { gameId: game.id, game_date: game.game_date, count: sent.length, forced: !!opts.force });
+  return { ok: true, game, count: sent.length, recipients: sent };
 }
 
-async function runReminderJob(now = new Date()) {
+async function runReminderJob(now = new Date(), opts = {}) {
   const game = await nextScheduledGame(todayISO(now));
   if (!game) return { ok: false, reason: 'No upcoming scheduled game' };
+  if (!opts.force) {
+    const claimed = await claimJobRun('reminder', game.id, 'sent');
+    if (!claimed) return { ok: true, skipped: true, reason: 'Already sent for this game', game, count: 0, publicMessages: [] };
+  } else {
+    await claimJobRun('reminder', game.id, 'sent');
+  }
   const t = await tallyForGame(game);
   const unanswered = t.rows.filter((r) => r.status === 'unanswered').map((r) => r.player);
   const st = await getSettings();
-  const subject = 'Reminder: RSVP for ' + st.group_name + ' on ' + formatNiceDate(game.game_date);
+  const fields = gameMailFields(game, st);
+  const publicMessages = publicMessageLines(t);
   for (const p of unanswered) {
-    const venue = effectiveVenue(game, st);
-    const text =
-      'We have not heard from you yet.\n\n' +
-      'Game: ' + formatNiceDate(game.game_date) + '\n' +
-      'Time: ' + formatTime12(game.start_time) + '–' + formatTime12(game.end_time) + '\n' +
-      (venue ? 'Where: ' + venue + '\n' : '') +
-      publicMessagesBlock(t) +
-      '\nRSVP here: ' + rsvpUrl(p) + '\n';
+    const built = mail.reminder({ ...fields, ...rsvpChoiceUrls(p), publicMessages });
     await notify.sendEmail({
       to: p.email,
-      subject,
-      text,
+      subject: built.subject,
+      text: built.text,
+      html: built.html,
       meta: { kind: 'reminder', gameId: game.id, playerId: p.id },
     });
   }
-  const publicMessages = publicMessageLines(t);
   await notify.log('reminder_job', {
     gameId: game.id,
     count: unanswered.length,
     publicMessages,
-    stub: true,
+    forced: !!opts.force,
   });
-  return { ok: true, game, count: unanswered.length, recipients: unanswered.map((p) => p.email), publicMessages, stub: true };
+  return { ok: true, game, count: unanswered.length, recipients: unanswered.map((p) => p.email), publicMessages };
 }
 
-async function runGameDaySummaryJob(now = new Date()) {
+async function runGameDaySummaryJob(now = new Date(), opts = {}) {
   const today = todayISO(now);
   const game = await getGameByDate(today) || (weekdayUTC(today) === 1 ? await ensureGameNight(today) : null);
   if (!game) return { ok: false, reason: 'Today is not a game night' };
   if (game.status !== 'scheduled') return { ok: false, reason: 'Game is already ' + game.status, game };
+  if (!opts.force) {
+    const claimed = await claimJobRun('game_day_summary', game.id, 'sent');
+    if (!claimed) return { ok: true, skipped: true, reason: 'Already sent for this game', game, count: 0, publicMessages: [] };
+  } else {
+    await claimJobRun('game_day_summary', game.id, 'sent');
+  }
   const st = await getSettings();
   const t = await tallyForGame(game);
   const players = await listPlayers({ includeInactive: false });
-  const venue = effectiveVenue(game, st);
+  const fields = gameMailFields(game, st);
   const publicMessages = publicMessageLines(t);
-  const subject = st.group_name + ' — today, ' + formatNiceDate(game.game_date);
-  const summary =
-    'Game: ' + formatNiceDate(game.game_date) + '\n' +
-    'Time: ' + formatTime12(game.start_time) + '–' + formatTime12(game.end_time) + '\n' +
-    (venue ? 'Where: ' + venue + '\n' : '') +
-    'Confirmed: ' + t.yesPeople + ' (need ' + t.minimum + ')\n' +
-    publicMessagesBlock(t);
+  const coming = comingLines(t);
   for (const p of players) {
-    const text = summary + '\nRSVP / who\'s playing: ' + rsvpUrl(p) + '\n';
+    const urls = rsvpChoiceUrls(p);
+    const built = mail.gameDaySummary({
+      ...fields,
+      ...urls,
+      yesPeople: t.yesPeople,
+      minimum: t.minimum,
+      coming,
+      publicMessages,
+    });
     await notify.sendEmail({
       to: p.email,
-      subject,
-      text,
+      subject: built.subject,
+      text: built.text,
+      html: built.html,
       meta: { kind: 'game_day_summary', gameId: game.id, playerId: p.id },
     });
   }
@@ -703,12 +794,12 @@ async function runGameDaySummaryJob(now = new Date()) {
     game_date: game.game_date,
     count: players.length,
     publicMessages,
-    stub: true,
+    forced: !!opts.force,
   });
-  return { ok: true, game, count: players.length, publicMessages, stub: true };
+  return { ok: true, game, count: players.length, publicMessages };
 }
 
-async function runAutoCancelJob(now = new Date()) {
+async function runAutoCancelJob(now = new Date(), opts = {}) {
   const st = await getSettings();
   if (!st.auto_cancel_enabled) return { ok: false, reason: 'Auto-cancel is turned off' };
   const today = todayISO(now);
@@ -719,6 +810,12 @@ async function runAutoCancelJob(now = new Date()) {
   if (now < cutoff) {
     return { ok: false, reason: 'Cutoff has not been reached', game, cutoff: cutoff.toISOString() };
   }
+  if (!opts.force) {
+    const claimed = await claimJobRun('auto_cancel', game.id, 'checked');
+    if (!claimed) return { ok: true, skipped: true, reason: 'Already checked for this game', cancelled: false, game };
+  } else {
+    await claimJobRun('auto_cancel', game.id, 'checked');
+  }
   const t = await tallyForGame(game);
   if (t.yesPeople >= st.minimum_yes) {
     await notify.log('auto_cancel_job', {
@@ -726,30 +823,29 @@ async function runAutoCancelJob(now = new Date()) {
       result: 'on',
       yesPeople: t.yesPeople,
       minimum: st.minimum_yes,
-      stub: true,
+      forced: !!opts.force,
     });
-    return { ok: true, cancelled: false, game, tally: t, stub: true };
+    return { ok: true, cancelled: false, game, tally: t };
   }
   const cancelled = await cancelGame(game.game_date, 'Auto-cancelled: ' + t.yesPeople + ' confirmed, need ' + st.minimum_yes);
   const players = await listPlayers({ includeInactive: false });
-  const subject = (await getSettings()).group_name + ' — game cancelled for ' + formatNiceDate(game.game_date);
-  const text =
-    'Tonight\'s game is cancelled because fewer than ' +
-    st.minimum_yes +
-    ' people confirmed (including guests) by ' +
-    formatTime12(st.cutoff_time) +
-    '. Confirmed: ' +
-    t.yesPeople +
-    '.';
+  const built = mail.autoCancel({
+    groupName: st.group_name,
+    dateLabel: formatNiceDate(game.game_date),
+    cutoffLabel: formatTime12(st.cutoff_time),
+    yesPeople: t.yesPeople,
+    minimum: st.minimum_yes,
+  });
   for (const p of players) {
     await notify.sendEmail({
       to: p.email,
-      subject,
-      text,
+      subject: built.subject,
+      text: built.text,
+      html: built.html,
       meta: { kind: 'auto_cancel', gameId: game.id, playerId: p.id },
     });
     if (p.phone) {
-      await notify.sendSms({ to: p.phone, text, meta: { kind: 'auto_cancel', playerId: p.id } });
+      await notify.sendSms({ to: p.phone, text: built.text, meta: { kind: 'auto_cancel', playerId: p.id } });
     }
   }
   await notify.log('auto_cancel_job', {
@@ -757,9 +853,9 @@ async function runAutoCancelJob(now = new Date()) {
     result: 'cancelled',
     yesPeople: t.yesPeople,
     minimum: st.minimum_yes,
-    stub: true,
+    forced: !!opts.force,
   });
-  return { ok: true, cancelled: true, game: cancelled, tally: t, stub: true };
+  return { ok: true, cancelled: true, game: cancelled, tally: t };
 }
 
 
@@ -982,6 +1078,9 @@ module.exports = {
   deletePlayer,
   rotatePlayerToken,
   rsvpUrl,
+  rsvpChoiceUrls,
+  claimJobRun,
+  jobRunExists,
   getGameByDate,
   getGame,
   ensureGameNight,
@@ -994,6 +1093,8 @@ module.exports = {
   nextScheduledGame,
   nextPlayerFacingGame,
   notifyPlayersOfCancellation,
+  notifyPlayersOfReinstate,
+  reinstateUpcomingGame,
   cancelUpcomingGame,
   gamesInMonth,
   upcomingList,

@@ -22,6 +22,11 @@ async function loadRsvpContext(req, res, next) {
 }
 
 router.get('/rsvp/:token', loadRsvpContext, async (req, res) => {
+  const choice = String(req.query.choice || '').toLowerCase();
+  if (['yes', 'no', 'maybe'].includes(choice) && req.game && req.game.status !== 'cancelled') {
+    await svc.saveRsvp(req.player.id, req.game.id, { status: choice });
+    return res.redirect('/rsvp/' + req.params.token + '?saved=1');
+  }
   const rsvp = req.game ? await svc.getRsvp(req.player.id, req.game.id) : null;
   res.render('rsvp', {
     title: 'RSVP',

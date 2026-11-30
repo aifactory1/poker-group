@@ -45,7 +45,17 @@ async function main() {
   const host = process.env.HOST || (config.nodeEnv === 'production' ? '0.0.0.0' : '127.0.0.1');
   const server = app.listen(config.port, host, () => {
     console.log('Poker Group listening on ' + config.baseUrl + ' (' + host + ':' + config.port + ')');
-    console.log('Notifications are log-only. No email or SMS is sent.');
+    if (config.emailProvider === 'resend') {
+      if (!config.resendApiKey || !config.emailFrom) {
+        console.warn('EMAIL_PROVIDER=resend but RESEND_API_KEY or EMAIL_FROM is missing; email will not send until they are set.');
+      } else if (config.emailTestTo) {
+        console.log('Email: Resend (all outgoing mail redirected to EMAIL_TEST_TO).');
+      } else {
+        console.log('Email: Resend.');
+      }
+    } else {
+      console.log('Email: log-only. Set EMAIL_PROVIDER=resend to send mail.');
+    }
   });
   if (config.runJobs) jobs.start();
   return server;

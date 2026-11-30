@@ -2,9 +2,10 @@
 
 /**
  * In-process scheduler for later deployment (e.g. Railway).
- * Jobs compare America/Phoenix wall time to Settings and call the stubbed
+ * Jobs compare America/Phoenix wall time to Settings and send through the
  * notify layer. Disabled unless RUN_JOBS=1. Safe to invoke on demand
- * from the Settings screen.
+ * from the Settings screen. Each job is also claimed in job_runs so a
+ * process restart cannot double-send for the same game.
  */
 
 const svc = require('./services');
@@ -59,7 +60,7 @@ async function tick(now = new Date()) {
 
 function start(intervalMs = 60 * 1000) {
   if (timer) return;
-  console.log('[jobs] in-process scheduler started (log-only notifications)');
+  console.log('[jobs] in-process scheduler started (America/Phoenix)');
   timer = setInterval(async () => {
     try {
       await tick();

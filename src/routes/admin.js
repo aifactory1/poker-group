@@ -85,7 +85,7 @@ router.post('/dashboard/cancel', async (req, res) => {
       reason: req.body.reason,
       cancelledBy,
     });
-    req.flash('ok', 'Game cancelled. Players will be notified (logged only during testing).');
+    req.flash('ok', 'Game cancelled. Players notified.');
   } catch (err) {
     req.flash('error', err.message);
   }
@@ -101,8 +101,8 @@ router.post('/dashboard/reinstate', async (req, res) => {
     if (String(game.game_date) < todayISO()) {
       throw Object.assign(new Error('Past dates cannot be edited.'), { status: 400 });
     }
-    await svc.restoreGame(game.game_date);
-    req.flash('ok', 'Game reinstated.');
+    await svc.reinstateUpcomingGame(game.game_date);
+    req.flash('ok', 'Game reinstated. Players notified.');
   } catch (err) {
     req.flash('error', err.message);
   }
@@ -373,7 +373,7 @@ router.post('/announce/send', async (req, res) => {
       subject: req.body.subject,
       body: req.body.body,
     });
-    req.flash('ok', 'Announcement logged for ' + result.count + ' recipient(s). No email was actually sent.');
+    req.flash('ok', 'Announcement sent to ' + result.count + '.');
   } catch (err) {
     req.flash('error', err.message);
   }
@@ -416,24 +416,33 @@ router.post('/settings', auth.requireOwner, async (req, res) => {
 router.post('/settings/job/:kind', auth.requireOwner, async (req, res) => {
   const kind = req.params.kind;
   let result;
-  if (kind === 'invite') result = await svc.runInviteJob();
-  else if (kind === 'reminder') result = await svc.runReminderJob();
-  else if (kind === 'game-day-summary') result = await svc.runGameDaySummaryJob();
-  else if (kind === 'auto-cancel') result = await svc.runAutoCancelJob();
+  const force = { force: true };
+  if (kind === 'invite') result = await svc.runInviteJob(new Date(), force);
+  else if (kind === 'reminder') result = await svc.runReminderJob(new Date(), force);
+  else if (kind === 'game-day-summary') result = await svc.runGameDaySummaryJob(new Date(), force);
+  else if (kind === 'auto-cancel') result = await svc.runAutoCancelJob(new Date(), force);
   else {
     req.flash('error', 'Unknown job.');
     return res.redirect('/settings');
   }
   if (kind === 'auto-cancel') {
-    if (result.cancelled) req.flash('ok', 'Game auto-cancelled (notifications logged only).');
-    else if (result.ok && !result.cancelled) req.flash('ok', 'Cutoff check: enough people confirmed. Game stays on.');
+    if (result.cancelled) req.flash('ok', 'Game auto-cancelled. Players notified.');
+    else if (result.ok && !result.cancelled) req.flash('ok', 'Enough people confirmed. Game stays on.');
     else req.flash('info', result.reason || 'No action taken.');
   } else if (result.ok) {
     const extra = result.count != null ? ' Recipients: ' + result.count + '.' : '';
-    req.flash('ok', 'Ran ' + kind + ' job (log only).' + extra);
+    req.flash('ok', 'Ran ' + kind.replace(/-/g, ' ') + ' job.' + extra);
   } else {
     req.flash('info', result.reason || 'No action taken.');
   }
+  res.redirect('/settings#testing-tools');
+});
+
+router.post('/settings/test-email', auth.requireOwner, async (req, res) => {
+  const to = (req.admin && req.admin.email) || '';
+  const result = await notify.sendTestEmail(to);
+  if (result.ok) req.flash('ok', result.message || 'Test email sent.');
+  else req.flash('error', result.error || 'Could not send the test email.');
   res.redirect('/settings#testing-tools');
 });
 

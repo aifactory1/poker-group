@@ -1,0 +1,324 @@
+'use strict';
+
+function escapeHtml(value) {
+  return String(value == null ? '' : value).replace(/[&<>"']/g, (ch) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  }[ch]));
+}
+
+function textToHtml(value) {
+  return escapeHtml(value).replace(/\r\n/g, '\n').replace(/\n/g, '<br>\n');
+}
+
+function button(href, label, bg) {
+  return (
+    '<a href="' + escapeHtml(href) + '"' +
+    ' style="display:inline-block;margin:0 6px 8px 0;padding:12px 18px;border-radius:8px;' +
+    'background:' + bg + ';color:#ffffff;text-decoration:none;font-weight:700;font-size:15px;' +
+    'line-height:1;">' + escapeHtml(label) + '</a>'
+  );
+}
+
+function rsvpButtons(urls) {
+  if (!urls || !urls.yesUrl) return '';
+  return (
+    '<p style="margin:20px 0 8px;">' +
+    button(urls.yesUrl, 'Yes', '#1f8a4c') +
+    button(urls.noUrl, 'No', '#c0392b') +
+    button(urls.maybeUrl, 'Maybe', '#d4a017') +
+    '</p>'
+  );
+}
+
+function rsvpTextLinks(urls) {
+  if (!urls || !urls.yesUrl) return urls && urls.rsvpUrl ? 'RSVP: ' + urls.rsvpUrl + '\n' : '';
+  return (
+    'RSVP:\n' +
+    'Yes: ' + urls.yesUrl + '\n' +
+    'No: ' + urls.noUrl + '\n' +
+    'Maybe: ' + urls.maybeUrl + '\n'
+  );
+}
+
+function detailsText({ dateLabel, timeLabel, venue }) {
+  let out = '';
+  if (dateLabel) out += dateLabel + '\n';
+  if (timeLabel) out += timeLabel + '\n';
+  if (venue) out += venue + '\n';
+  return out;
+}
+
+function detailsHtml({ dateLabel, timeLabel, venue }) {
+  const rows = [];
+  if (dateLabel) rows.push(dateLabel);
+  if (timeLabel) rows.push(timeLabel);
+  if (venue) rows.push(venue);
+  if (!rows.length) return '';
+  return (
+    '<p style="margin:0 0 16px;font-size:16px;line-height:1.5;color:#1a1a1a;">' +
+    rows.map(escapeHtml).join('<br>\n') +
+    '</p>'
+  );
+}
+
+function messagesText(lines) {
+  if (!lines || !lines.length) return '';
+  return '\nGroup messages:\n' + lines.join('\n') + '\n';
+}
+
+function messagesHtml(lines) {
+  if (!lines || !lines.length) return '';
+  return (
+    '<p style="margin:16px 0 6px;font-weight:700;color:#1a1a1a;">Group messages</p>' +
+    '<p style="margin:0 0 16px;font-size:15px;line-height:1.5;color:#1a1a1a;">' +
+    lines.map((line) => textToHtml(line)).join('<br>\n') +
+    '</p>'
+  );
+}
+
+function wrap({ title, preheader, bodyHtml }) {
+  const preview = preheader ? escapeHtml(preheader) : '';
+  return (
+    '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">' +
+    '<meta name="viewport" content="width=device-width, initial-scale=1">' +
+    '<title>' + escapeHtml(title) + '</title></head>' +
+    '<body style="margin:0;padding:0;background:#0a3d26;">' +
+    (preview
+      ? '<div style="display:none;max-height:0;overflow:hidden;opacity:0;">' + preview + '</div>'
+      : '') +
+    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#0a3d26;padding:24px 12px;">' +
+    '<tr><td align="center">' +
+    '<table role="presentation" width="560" cellspacing="0" cellpadding="0" style="max-width:560px;width:100%;">' +
+    '<tr><td style="padding:0 8px 16px;font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;' +
+    'font-size:20px;font-weight:700;color:#f7f1e3;letter-spacing:.02em;">Poker Group</td></tr>' +
+    '<tr><td style="background:#fffef8;border-radius:14px;padding:28px 24px;' +
+    'font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;color:#1a1a1a;">' +
+    bodyHtml +
+    '</td></tr>' +
+    '<tr><td style="padding:16px 8px 0;font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;' +
+    'font-size:12px;color:#c9e6d4;">America/Phoenix</td></tr>' +
+    '</table></td></tr></table></body></html>'
+  );
+}
+
+function heading(text) {
+  return '<h1 style="margin:0 0 16px;font-size:22px;line-height:1.3;color:#0a3d26;">' + escapeHtml(text) + '</h1>';
+}
+
+function para(text) {
+  return '<p style="margin:0 0 16px;font-size:16px;line-height:1.5;color:#1a1a1a;">' + textToHtml(text) + '</p>';
+}
+
+function linkLine(href, label) {
+  if (!href) return '';
+  const text = label || href;
+  return (
+    '<p style="margin:16px 0 0;font-size:15px;">' +
+    '<a href="' + escapeHtml(href) + '" style="color:#0f5c38;font-weight:600;">' + escapeHtml(text) + '</a>' +
+    '</p>'
+  );
+}
+
+function timeRange(start, end) {
+  if (!start) return '';
+  return end ? start + '–' + end : start;
+}
+
+function invite(data) {
+  const group = data.groupName || 'Poker Group';
+  const subject = group + ' — you\'re invited for ' + data.dateLabel;
+  const timeLabel = timeRange(data.startLabel, data.endLabel);
+  const text =
+    'You\'re invited to ' + group + '.\n\n' +
+    detailsText({ dateLabel: data.dateLabel, timeLabel, venue: data.venue }) +
+    '\n' + rsvpTextLinks(data);
+  const html = wrap({
+    title: subject,
+    preheader: 'RSVP for ' + data.dateLabel,
+    bodyHtml:
+      heading('You\'re invited') +
+      detailsHtml({ dateLabel: data.dateLabel, timeLabel, venue: data.venue }) +
+      rsvpButtons(data),
+  });
+  return { subject, text, html };
+}
+
+function reminder(data) {
+  const group = data.groupName || 'Poker Group';
+  const subject = 'Reminder: RSVP for ' + group + ' on ' + data.dateLabel;
+  const timeLabel = timeRange(data.startLabel, data.endLabel);
+  const text =
+    'We have not heard from you yet.\n\n' +
+    detailsText({ dateLabel: data.dateLabel, timeLabel, venue: data.venue }) +
+    messagesText(data.publicMessages) +
+    '\n' + rsvpTextLinks(data);
+  const html = wrap({
+    title: subject,
+    preheader: 'Please RSVP for ' + data.dateLabel,
+    bodyHtml:
+      heading('A reminder to RSVP') +
+      detailsHtml({ dateLabel: data.dateLabel, timeLabel, venue: data.venue }) +
+      messagesHtml(data.publicMessages) +
+      rsvpButtons(data),
+  });
+  return { subject, text, html };
+}
+
+function gameDaySummary(data) {
+  const group = data.groupName || 'Poker Group';
+  const subject = group + ' — today, ' + data.dateLabel;
+  const timeLabel = timeRange(data.startLabel, data.endLabel);
+  const coming = data.coming || [];
+  const confirmed =
+    'Confirmed: ' +
+    (data.yesPeople != null ? data.yesPeople : coming.length) +
+    (data.minimum != null ? ' (need ' + data.minimum + ')' : '');
+  const whoText = coming.length ? '\nWho\'s in:\n' + coming.join('\n') + '\n' : '';
+  const text =
+    detailsText({ dateLabel: data.dateLabel, timeLabel, venue: data.venue }) +
+    confirmed + '\n' +
+    whoText +
+    messagesText(data.publicMessages) +
+    (data.whosUrl ? '\nWho\'s playing: ' + data.whosUrl + '\n' : data.rsvpUrl ? '\nRSVP: ' + data.rsvpUrl + '\n' : '');
+  const whoHtml = coming.length
+    ? '<p style="margin:0 0 6px;font-weight:700;color:#1a1a1a;">Who\'s in</p>' +
+      '<p style="margin:0 0 16px;font-size:16px;line-height:1.5;color:#1a1a1a;">' +
+      coming.map(escapeHtml).join('<br>\n') +
+      '</p>'
+    : '';
+  const html = wrap({
+    title: subject,
+    preheader: confirmed,
+    bodyHtml:
+      heading('Today\'s game') +
+      detailsHtml({ dateLabel: data.dateLabel, timeLabel, venue: data.venue }) +
+      para(confirmed) +
+      whoHtml +
+      messagesHtml(data.publicMessages) +
+      linkLine(data.whosUrl || data.rsvpUrl, data.whosUrl ? 'Who\'s playing' : 'RSVP'),
+  });
+  return { subject, text, html };
+}
+
+function autoCancel(data) {
+  const group = data.groupName || 'Poker Group';
+  const subject = group + ' — game cancelled for ' + data.dateLabel;
+  const text =
+    'Tonight\'s game is cancelled because fewer than ' +
+    data.minimum +
+    ' people confirmed (including guests) by ' +
+    data.cutoffLabel +
+    '. Confirmed: ' +
+    data.yesPeople +
+    '.\n';
+  const html = wrap({
+    title: subject,
+    preheader: 'Tonight\'s game is cancelled',
+    bodyHtml: heading('Game cancelled') + para(text.trim()),
+  });
+  return { subject, text, html };
+}
+
+function cancel(data) {
+  const group = data.groupName || 'Poker Group';
+  const subject = group + ' — game cancelled for ' + data.dateLabel;
+  const lines =
+    'The ' + data.dateLabel + ' game has been cancelled.\n' +
+    (data.reason ? 'Reason: ' + data.reason + '\n' : '') +
+    (data.cancelledBy ? 'Cancelled by ' + data.cancelledBy + '.\n' : '');
+  const html = wrap({
+    title: subject,
+    preheader: 'The ' + data.dateLabel + ' game has been cancelled',
+    bodyHtml: heading('Game cancelled') + para(lines.trim()),
+  });
+  return { subject, text: lines, html };
+}
+
+function reinstate(data) {
+  const group = data.groupName || 'Poker Group';
+  const subject = group + ' — game is on for ' + data.dateLabel;
+  const timeLabel = timeRange(data.startLabel, data.endLabel);
+  const text =
+    'The ' + data.dateLabel + ' game is on again.\n\n' +
+    detailsText({ dateLabel: data.dateLabel, timeLabel, venue: data.venue }) +
+    '\n' + rsvpTextLinks(data);
+  const html = wrap({
+    title: subject,
+    preheader: 'The ' + data.dateLabel + ' game is on again',
+    bodyHtml:
+      heading('Game is on') +
+      detailsHtml({ dateLabel: data.dateLabel, timeLabel, venue: data.venue }) +
+      rsvpButtons(data),
+  });
+  return { subject, text, html };
+}
+
+function announcement(data) {
+  const group = data.groupName || 'Poker Group';
+  const subject = data.subject || group + ' update';
+  const timeLabel = timeRange(data.startLabel, data.endLabel);
+  const gameLine = data.dateLabel
+    ? detailsText({ dateLabel: data.dateLabel, timeLabel, venue: data.venue }) + '\n'
+    : '';
+  const text = gameLine + String(data.body || '') + (data.body && !String(data.body).endsWith('\n') ? '\n' : '');
+  const html = wrap({
+    title: subject,
+    preheader: String(data.body || subject).replace(/\s+/g, ' ').slice(0, 90),
+    bodyHtml:
+      heading(subject) +
+      (data.dateLabel ? detailsHtml({ dateLabel: data.dateLabel, timeLabel, venue: data.venue }) : '') +
+      para(data.body || ''),
+  });
+  return { subject, text, html };
+}
+
+function privateMessage(data) {
+  const group = data.groupName || 'Poker Group';
+  const subject = group + ' — message from ' + data.playerName;
+  const text =
+    data.playerName +
+    ' sent a private message about ' +
+    data.dateLabel +
+    ':\n\n' +
+    data.message +
+    '\n';
+  const html = wrap({
+    title: subject,
+    preheader: 'Private message from ' + data.playerName,
+    bodyHtml:
+      heading('Message from ' + data.playerName) +
+      para('About ' + data.dateLabel + '.') +
+      '<blockquote style="margin:0 0 16px;padding:12px 16px;border-left:3px solid #0f5c38;background:#f4f0e6;' +
+      'font-size:16px;line-height:1.5;color:#1a1a1a;">' + textToHtml(data.message) + '</blockquote>',
+  });
+  return { subject, text, html };
+}
+
+function testEmail(data) {
+  const group = data.groupName || 'Poker Group';
+  const subject = group + ' — test email';
+  const text = 'This is a test from ' + group + '. If you received this, email is working.\n';
+  const html = wrap({
+    title: subject,
+    preheader: 'Email is working',
+    bodyHtml: heading('Test email') + para('This is a test from ' + group + '. If you received this, email is working.'),
+  });
+  return { subject, text, html };
+}
+
+module.exports = {
+  escapeHtml,
+  invite,
+  reminder,
+  gameDaySummary,
+  autoCancel,
+  cancel,
+  reinstate,
+  announcement,
+  privateMessage,
+  testEmail,
+};

@@ -104,6 +104,14 @@ const SQLITE_SCHEMA = [
     payload TEXT NOT NULL,
     created_at TEXT NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS job_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_type TEXT NOT NULL,
+    game_night_id INTEGER NOT NULL,
+    result TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE (job_type, game_night_id)
+  )`,
   `CREATE TABLE IF NOT EXISTS temp_organizer_grants (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     player_id INTEGER NOT NULL,

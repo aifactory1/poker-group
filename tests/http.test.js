@@ -19,6 +19,7 @@ const { createApp } = require('../src/app');
 const svc = require('../src/services');
 const setupToken = require('../src/setup-token');
 const auth = require('../src/auth');
+const notify = require('../src/notify');
 const { todayISO, addDaysISO } = require('../src/dates');
 
 let server;
@@ -455,6 +456,67 @@ describe('HTTP flows', () => {
     }));
     assert.equal(res.status, 302);
     assert.match(res.headers.get('location') || '', /\/login/);
+  });
+
+  it('saves an RSVP from an email Yes/No/Maybe link', async () => {
+    const sam = await svc.getPlayerByEmail('sam@example.com');
+    const c = new Client();
+    const { res } = await c.get('/rsvp/' + sam.rsvp_token + '?choice=yes');
+    assert.equal(res.status, 302);
+    assert.equal(res.headers.get('location'), '/rsvp/' + sam.rsvp_token + '?saved=1');
+    const page = await c.get('/rsvp/' + sam.rsvp_token + '?saved=1');
+    assert.equal(page.res.status, 200);
+    assert.match(page.text, />✓ Yes</);
+    assert.match(page.text, />Saved</);
+    const game = await svc.nextScheduledGame();
+    const row = await svc.getRsvp(sam.id, game.id);
+    assert.equal(row.status, 'yes');
+  });
+
+  it('sends a test email from Settings and reports Resend errors', async () => {
+    const c = new Client();
+    const denied = await c.post('/settings/test-email', { _csrf: 'x' });
+    assert.equal(denied.res.status, 302);
+    assert.match(denied.res.headers.get('location') || '', /\/login/);
+
+    let page = await c.get('/login');
+    await c.post('/login', { _csrf: csrfFrom(page.text), email: 'eric@example.com', password: 'test-password-123', next: '/' });
+    page = await c.get('/settings');
+    assert.match(page.text, /Send test email to me/);
+    const logged = await c.post('/settings/test-email', { _csrf: csrfFrom(page.text) });
+    assert.equal(logged.res.status, 302);
+    page = await c.get('/settings');
+    assert.match(page.text, /example\.com|Test email logged|EMAIL_PROVIDER=resend/);
+
+    const prev = {
+      EMAIL_PROVIDER: process.env.EMAIL_PROVIDER,
+      RESEND_API_KEY: process.env.RESEND_API_KEY,
+      EMAIL_FROM: process.env.EMAIL_FROM,
+      EMAIL_TEST_TO: process.env.EMAIL_TEST_TO,
+    };
+    process.env.EMAIL_PROVIDER = 'resend';
+    process.env.RESEND_API_KEY = 're_test_key';
+    process.env.EMAIL_FROM = 'Poker Group <rsvp@myfavoritehand.com>';
+    process.env.EMAIL_TEST_TO = 'eric.inbox@myfavoritehand.com';
+    const calls = [];
+    notify.setFetch(async (url, opts) => {
+      calls.push({ url, opts });
+      return { ok: false, status: 403, async text() { return JSON.stringify({ message: 'domain is not verified' }); } };
+    });
+    page = await c.get('/settings');
+    const failed = await c.post('/settings/test-email', { _csrf: csrfFrom(page.text) });
+    assert.equal(failed.res.status, 302);
+    page = await c.get('/settings');
+    assert.match(page.text, /domain is not verified/);
+    assert.equal(calls.length, 1);
+    const body = JSON.parse(calls[0].opts.body);
+    assert.deepEqual(body.to, ['eric.inbox@myfavoritehand.com']);
+    assert.match(body.subject, /TEST -> eric@example.com/);
+    notify.setFetch();
+    for (const [k, v] of Object.entries(prev)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
   });
 
   it('lets the organizer set a password through a one-time setup link', async () => {

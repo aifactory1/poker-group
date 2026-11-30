@@ -116,7 +116,7 @@ describe('services: players, calendar, RSVP, tallies', () => {
     assert.equal(tom.publicMessage, ''); // "Might be late." is organizer-only
   });
 
-  it('auto-cancel stub cancels when under minimum after cutoff and only logs', async () => {
+  it('auto-cancel cancels when under minimum after cutoff and logs notifications', async () => {
     const freshDate = addDaysISO(upcomingMondayOnOrAfter(todayISO()), 14);
     const night = await svc.ensureGameNight(freshDate);
     if (night.status !== 'scheduled') await svc.restoreGame(freshDate);
@@ -124,7 +124,6 @@ describe('services: players, calendar, RSVP, tallies', () => {
     const result = await svc.runAutoCancelJob(afterCutoff);
     assert.equal(result.ok, true);
     assert.equal(result.cancelled, true);
-    assert.equal(result.stub, true);
     assert.equal((await svc.getGameByDate(freshDate)).status, 'cancelled');
     const logs = await getDb().all("SELECT * FROM job_logs WHERE job_type IN ('auto_cancel_job', 'email')");
     assert.ok(logs.length > 0);

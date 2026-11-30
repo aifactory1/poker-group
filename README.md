@@ -2,7 +2,7 @@
 
 A small web app for Eric’s Monday nickel-dime poker night. It replaces a Punchbowl-style invite with a recurring Monday calendar, private RSVP links, and an organizer admin panel.
 
-Phase 1 runs entirely on your computer (or later on a host such as Railway). **No email or SMS is actually sent.** Invitation, reminder, auto-cancel, and announcement jobs are implemented but only write a log so a real provider can be hooked up later.
+Invitation, reminder, game-day summary, auto-cancel, and announcement jobs run on a schedule in America/Phoenix when `RUN_JOBS=1`. Email is log-only unless `EMAIL_PROVIDER=resend` is set. SMS remains log-only.
 
 ## Features (phase 1)
 
@@ -52,8 +52,13 @@ See `.env.example`. The important variables:
 | `DATABASE_URL` | If set to a `postgres://` URL, the app uses Postgres instead (install optional `pg`) |
 | `SESSION_SECRET` | Cookie signing secret — set a long random value before deploying |
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` | Used only when creating the first admin |
-| `BASE_URL` | Absolute origin used in RSVP links in the (stubbed) invite log |
-| `RUN_JOBS=1` | Start the in-process scheduler (still log-only) |
+| `BASE_URL` | Absolute origin used in RSVP links in invites and other email |
+| `RUN_JOBS=1` | Start the in-process scheduler (America/Phoenix; idempotent per game) |
+| `EMAIL_PROVIDER` | `log` (default, no mail is sent) or `resend` |
+| `RESEND_API_KEY` | Resend API key (required when `EMAIL_PROVIDER=resend`) |
+| `EMAIL_FROM` | From header, e.g. `Poker Group <rsvp@myfavoritehand.com>` |
+| `EMAIL_REPLY_TO` | Optional reply-to address |
+| `EMAIL_TEST_TO` | If set, all outgoing mail is sent only to this address, with `[TEST -> original]` in the subject |
 | `TEST_MODE=1` | Show the TEST SITE banner/footer and prefill the login email. Off by default. |
 | `SEED_SAMPLE_PLAYERS=0` | Skip inserting sample `@example.com` players on a first boot with an empty players table |
 
@@ -66,7 +71,7 @@ This is ready to deploy later; nothing has been purchased or signed up in this p
 1. Create a Railway project and a Postgres plugin when you are ready.
 2. Set `DATABASE_URL`, `SESSION_SECRET`, `BASE_URL`, `ADMIN_EMAIL`, and `ADMIN_PASSWORD`.
 3. The start command is `npm start` (or the included `Procfile`).
-4. Add a cron or keep `RUN_JOBS=1` for Friday invites, Sunday reminders, and the game-day cutoff. Hook `src/notify.js` to a real email/SMS provider when you want messages to go out.
+4. Add a cron or keep `RUN_JOBS=1` for Friday 10 AM invites, Sunday 10 AM reminders, the Monday 9 AM game-day summary, and the 4 PM auto-cancel. Set `EMAIL_PROVIDER=resend`, `RESEND_API_KEY`, and `EMAIL_FROM` to send real email. Start with `EMAIL_TEST_TO` pointed at your inbox, then remove it when you are ready to mail players.
 
 Until then, keep using Punchbowl (paid through June 2027) and develop locally for free.
 

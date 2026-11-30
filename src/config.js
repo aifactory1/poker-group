@@ -39,6 +39,21 @@ const config = {
   get seedSamplePlayers() {
     return process.env.SEED_SAMPLE_PLAYERS !== '0';
   },
+  get emailProvider() {
+    return String(process.env.EMAIL_PROVIDER || 'log').trim().toLowerCase() === 'resend' ? 'resend' : 'log';
+  },
+  get resendApiKey() {
+    return String(process.env.RESEND_API_KEY || '').trim();
+  },
+  get emailFrom() {
+    return String(process.env.EMAIL_FROM || '').trim();
+  },
+  get emailReplyTo() {
+    return String(process.env.EMAIL_REPLY_TO || '').trim();
+  },
+  get emailTestTo() {
+    return String(process.env.EMAIL_TEST_TO || '').trim();
+  },
 };
 
 function isPostgres() {

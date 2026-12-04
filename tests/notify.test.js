@@ -151,6 +151,80 @@ describe('email templates', () => {
     assert.match(summary.html, /Bringing chips/);
     assert.match(summary.html, /Who&#39;s playing/);
   });
+
+  it('formats announcement body with paragraphs, bullets, headings, and escaped HTML', () => {
+    const html = mail.formatAnnouncementHtml(
+      'Hello there.\nSecond line of the same paragraph.\n\n' +
+      'FEATURES:\n' +
+      '- First item\n' +
+      '* Second item\n' +
+      '• Third item\n\n' +
+      'PLAYER NOTES\n' +
+      'Thanks <script>alert(1)</script> & "friends".'
+    );
+    assert.match(html, /<p style="[^"]*">Hello there\.<br>\nSecond line of the same paragraph\.<\/p>/);
+    assert.match(html, /<p style="[^"]*font-weight:700[^"]*">FEATURES:<\/p>/);
+    assert.match(html, /<ul style="[^"]*">/);
+    assert.match(html, /<li style="[^"]*">First item<\/li>/);
+    assert.match(html, /<li style="[^"]*">Second item<\/li>/);
+    assert.match(html, /<li style="[^"]*">Third item<\/li>/);
+    assert.match(html, /<p style="[^"]*font-weight:700[^"]*">PLAYER NOTES<\/p>/);
+    assert.match(html, /Thanks &lt;script&gt;alert\(1\)&lt;\/script&gt; &amp; &quot;friends&quot;\./);
+    assert.doesNotMatch(html, /<script>/);
+    assert.doesNotMatch(html, /&lt;ul/);
+  });
+
+  it('does not treat mid-paragraph colons or mixed-case lines as headings', () => {
+    const html = mail.formatAnnouncementHtml(
+      'FEATURES for the host (me or temp host).\n' +
+      'ie: Alan wants to have a game at his house.\n\n' +
+      'Any questions? Just email or call me.'
+    );
+    assert.match(html, /<p style="[^"]*">FEATURES for the host \(me or temp host\)\.<br>\nie: Alan wants to have a game at his house\.<\/p>/);
+    assert.match(html, /<p style="[^"]*">Any questions\? Just email or call me\.<\/p>/);
+    assert.doesNotMatch(html, /font-weight:700[^"]*">FEATURES for the host/);
+    assert.doesNotMatch(html, /font-weight:700[^"]*">ie:/);
+  });
+
+  it('renders a long announcement inside the white card with lists instead of one <p> blob', () => {
+    const body =
+      'Yes Gentlemen, no more Punchbowl. The email is legit and tapping the Yes No is safe.\n\n' +
+      'FEATURES:\n' +
+      '- Every Friday morning you get an email invite with your own personal RSVP link.\n' +
+      "- There's no app, no login, no password and no ads. One tap answers Yes, No or Maybe.\n\n" +
+      'FEATURES for the host (me or temp host).\n' +
+      'ie: Alan wants to have a game at his house, I can switch the host to him and he can manage it easily).\n\n' +
+      '- A dashboard shows the week at a glance: who\'s in, who\'s out, who\'s a maybe, and who hasn\'t answered.\n' +
+      '- One-click data backup is built in.\n\n' +
+      'Any questions? Just email or call me.';
+    const built = mail.announcement({
+      groupName: 'Monday Night Poker Group',
+      subject: 'No more Punchbowl',
+      body,
+      dateLabel: 'Monday, December 7, 2026',
+      startLabel: '7:30 PM',
+      endLabel: '10:00 PM',
+      venue: "Eric's house",
+      address: '123 Felt St',
+    });
+    const cardOpen = built.html.indexOf('bgcolor="#fffef8"');
+    const cardClose = built.html.indexOf('America/Phoenix');
+    assert.ok(cardOpen !== -1 && cardClose !== -1 && cardOpen < cardClose);
+    const card = built.html.slice(cardOpen, cardClose);
+    assert.match(card, /Yes Gentlemen, no more Punchbowl/);
+    assert.match(card, /<p style="[^"]*font-weight:700[^"]*">FEATURES:<\/p>/);
+    assert.match(card, /<ul style="[^"]*">/);
+    assert.match(card, /personal RSVP link/);
+    assert.match(card, /One-click data backup is built in/);
+    assert.match(card, /Any questions\? Just email or call me/);
+    const firstPara = card.match(/<p[^>]*>Yes Gentlemen[\s\S]*?<\/p>/);
+    assert.ok(firstPara, 'first paragraph should be its own <p>');
+    assert.doesNotMatch(firstPara[0], /FEATURES:/);
+    assert.doesNotMatch(firstPara[0], /<br>\s*<br>/);
+    assert.match(built.text, /FEATURES:/);
+    assert.match(built.text, /- Every Friday morning/);
+    assert.match(built.text, /Monday, December 7, 2026/);
+  });
 });
 
 describe('notify.sendEmail', () => {

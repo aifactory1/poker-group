@@ -457,6 +457,16 @@
       if (!confirm(msg)) ev.preventDefault();
     });
 
+    var bodyField = document.getElementById('announce-body') || form.querySelector('textarea[name="body"]');
+    if (bodyField) {
+      function growBody() {
+        bodyField.style.height = 'auto';
+        bodyField.style.height = bodyField.scrollHeight + 'px';
+      }
+      bodyField.addEventListener('input', growBody);
+      growBody();
+    }
+
     var sendAt = document.getElementById('announce-send-at');
     if (sendAt) {
       function phoenixNowLocal() {

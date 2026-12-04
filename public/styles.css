@@ -214,6 +214,7 @@
       border-radius: 10px; font: inherit; background: #fff; color: var(--ink);
     }
     textarea { min-height: 90px; resize: vertical; }
+    #announce-body { min-height: 22rem; field-sizing: content; }
     input:focus-visible, select:focus-visible, textarea:focus-visible {
       outline: 3px solid rgba(15,92,56,.35); border-color: var(--felt);
     }

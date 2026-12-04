@@ -14,6 +14,75 @@ function textToHtml(value) {
   return escapeHtml(value).replace(/\r\n/g, '\n').replace(/\n/g, '<br>\n');
 }
 
+function isBulletLine(line) {
+  return /^\s*[-*•]\s+/.test(String(line || ''));
+}
+
+function isHeadingLine(line) {
+  const t = String(line || '').trim();
+  if (!t || t.length > 72 || isBulletLine(t)) return false;
+  if (/:$/.test(t) && !/^https?:/i.test(t)) return true;
+  const letters = t.replace(/[^A-Za-z]/g, '');
+  if (letters.length < 3) return false;
+  const upper = letters.replace(/[^A-Z]/g, '');
+  return upper.length / letters.length >= 0.8;
+}
+
+function bulletText(line) {
+  return String(line || '').replace(/^\s*[-*•]\s+/, '');
+}
+
+function formatAnnouncementHtml(value) {
+  const raw = String(value == null ? '' : value).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const lines = raw.split('\n');
+  const pStyle = 'margin:0 0 16px;font-size:16px;line-height:1.55;color:#1a1a1a;';
+  const hStyle = 'margin:20px 0 8px;font-size:13px;line-height:1.3;font-weight:700;letter-spacing:.04em;color:#0a3d26;';
+  const ulStyle = 'margin:0 0 16px;padding:0 0 0 22px;';
+  const liStyle = 'margin:0 0 8px;font-size:16px;line-height:1.55;color:#1a1a1a;';
+  const parts = [];
+  let i = 0;
+  while (i < lines.length) {
+    if (lines[i].trim() === '') {
+      i += 1;
+      continue;
+    }
+    if (isBulletLine(lines[i])) {
+      const items = [];
+      while (i < lines.length && isBulletLine(lines[i])) {
+        items.push(bulletText(lines[i]));
+        i += 1;
+      }
+      parts.push(
+        '<ul style="' + ulStyle + '">' +
+        items.map((item, idx) =>
+          '<li style="' + liStyle + (idx === items.length - 1 ? 'margin-bottom:0;' : '') + '">' +
+          escapeHtml(item) +
+          '</li>'
+        ).join('') +
+        '</ul>'
+      );
+      continue;
+    }
+    if (isHeadingLine(lines[i])) {
+      parts.push('<p style="' + hStyle + '">' + escapeHtml(lines[i].trim()) + '</p>');
+      i += 1;
+      continue;
+    }
+    const paraLines = [];
+    while (
+      i < lines.length &&
+      lines[i].trim() !== '' &&
+      !isBulletLine(lines[i]) &&
+      !isHeadingLine(lines[i])
+    ) {
+      paraLines.push(escapeHtml(lines[i]));
+      i += 1;
+    }
+    parts.push('<p style="' + pStyle + '">' + paraLines.join('<br>\n') + '</p>');
+  }
+  return parts.join('');
+}
+
 function button(href, label, bg) {
   return (
     '<a href="' + escapeHtml(href) + '"' +
@@ -129,12 +198,12 @@ function wrap({ title, preheader, bodyHtml, groupName }) {
     (preview
       ? '<div style="display:none;max-height:0;overflow:hidden;opacity:0;">' + preview + '</div>'
       : '') +
-    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#0a3d26;padding:24px 12px;">' +
+    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#0a3d26" style="background:#0a3d26;padding:24px 12px;">' +
     '<tr><td align="center">' +
     '<table role="presentation" width="560" cellspacing="0" cellpadding="0" style="max-width:560px;width:100%;">' +
     '<tr><td style="padding:0 8px 16px;font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;' +
     'font-size:20px;font-weight:700;color:#f7f1e3;letter-spacing:.02em;">' + escapeHtml(brand) + '</td></tr>' +
-    '<tr><td style="background:#fffef8;border-radius:14px;padding:28px 24px;' +
+    '<tr><td bgcolor="#fffef8" style="background:#fffef8;border-radius:14px;padding:28px 24px;' +
     'font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;color:#1a1a1a;">' +
     bodyHtml +
     '</td></tr>' +
@@ -317,7 +386,7 @@ function announcement(data) {
     bodyHtml:
       heading(subject) +
       (data.dateLabel ? detailsHtml(detailsFrom(data, timeLabel)) : '') +
-      para(data.body || ''),
+      formatAnnouncementHtml(data.body || ''),
   });
   return { subject, text, html };
 }
@@ -386,6 +455,7 @@ function skippedMondayPing(data) {
 
 module.exports = {
   escapeHtml,
+  formatAnnouncementHtml,
   invite,
   reminder,
   gameDaySummary,

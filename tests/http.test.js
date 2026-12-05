@@ -885,6 +885,54 @@ describe('HTTP flows', () => {
     }
   });
 
+  it('lets the organizer resend this week\'s invite to one player', async () => {
+    const { getDb } = require('../src/db');
+    const c = new Client();
+    let page = await c.get('/login');
+    await c.post('/login', { _csrf: csrfFrom(page.text), email: 'eric@example.com', password: 'test-password-123', next: '/' });
+
+    page = await c.get('/players');
+    await c.post('/players', {
+      _csrf: csrfFrom(page.text),
+      name: 'Riley Resend',
+      email: 'riley.http@gmail.com',
+      phone: '',
+      active: '1',
+    });
+    const riley = await svc.getPlayerByEmail('riley.http@gmail.com');
+    assert.ok(riley);
+
+    page = await c.get('/');
+    assert.match(page.text, /<th scope="col">Message</);
+    assert.match(page.text, /Resend invite/);
+    assert.match(page.text, new RegExp('/dashboard/resend-invite/' + riley.id));
+    assert.match(page.text, /Resend this week(?:'|\\'|&#39;|&apos;)s invite to Riley Resend\?/);
+
+    const emailsBefore = await getDb().all("SELECT id FROM job_logs WHERE job_type = 'email'");
+    const game = await svc.nextPlayerFacingGame();
+    const claimedBefore = await svc.jobRunExists('invite', game.id);
+
+    const sent = await c.post('/dashboard/resend-invite/' + riley.id, { _csrf: csrfFrom(page.text) });
+    assert.equal(sent.res.status, 302);
+    assert.match(sent.res.headers.get('location') || '', /#attendees/);
+    page = await c.get('/');
+    assert.match(page.text, /Invite sent to Riley Resend\./);
+
+    const emailsAfter = await getDb().all("SELECT * FROM job_logs WHERE job_type = 'email' ORDER BY id");
+    const fresh = emailsAfter.filter((row) => !emailsBefore.some((b) => b.id === row.id));
+    assert.equal(fresh.length, 1);
+    const payload = JSON.parse(fresh[0].payload);
+    assert.equal(payload.to, 'riley.http@gmail.com');
+    assert.equal(payload.meta.kind, 'invite');
+    assert.equal(payload.meta.playerId, riley.id);
+    assert.equal(await svc.jobRunExists('invite', game.id), claimedBefore);
+
+    const guest = new Client();
+    const denied = await guest.post('/dashboard/resend-invite/' + riley.id, { _csrf: 'nope' });
+    assert.equal(denied.res.status, 302);
+    assert.match(denied.res.headers.get('location') || '', /\/login/);
+  });
+
   it('lets the organizer set a password through a one-time setup link'
 , async () => {
 
@@ -1000,4 +1048,5 @@ describe('HTTP flows', () => {
     if (prev === undefined) delete process.env.TEST_MODE;
     else process.env.TEST_MODE = prev;
   });
+
 });

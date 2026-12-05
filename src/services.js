@@ -1113,6 +1113,60 @@ async function immediateUpcomingMonday(now = new Date()) {
   return await ensureGameNight(monday);
 }
 
+async function sendInviteEmail(player, game, settings) {
+  const fields = await gameMailFields(game, settings);
+  const built = mail.invite({ ...fields, ...rsvpChoiceUrls(player) });
+  return await notify.sendEmail({
+    to: player.email,
+    subject: built.subject,
+    text: built.text,
+    html: built.html,
+    meta: { kind: 'invite', gameId: game.id, playerId: player.id },
+  });
+}
+
+async function resendInviteToPlayer(playerId, now = new Date()) {
+  const player = await getPlayer(playerId);
+  if (!player) throw Object.assign(new Error('Player not found.'), { status: 404 });
+  if (!Number(player.active)) {
+    throw Object.assign(new Error(player.name + ' is not an active player.'), { status: 400 });
+  }
+  const email = String(player.email || '').trim();
+  if (!email) {
+    throw Object.assign(new Error(player.name + ' has no email address.'), { status: 400 });
+  }
+
+  const game = await nextPlayerFacingGame(todayISO(now));
+  if (!game) {
+    throw Object.assign(new Error('There is no upcoming game to invite them to.'), { status: 400 });
+  }
+  if (isOffGame(game) || game.status !== 'scheduled') {
+    const state = game.status === 'skipped' ? 'skipped' : 'cancelled';
+    throw Object.assign(new Error("This week's game is " + state + '.'), { status: 400 });
+  }
+
+  const st = await getSettings();
+  const record = await sendInviteEmail(player, game, st);
+  const delivery = notify.deliveryCounts([record]);
+  await notify.log('invite_resend', {
+    gameId: game.id,
+    game_date: game.game_date,
+    playerId: player.id,
+    playerName: player.name,
+    to: email,
+    count: 1,
+    ...delivery,
+  });
+
+  if (record.skipped) {
+    throw Object.assign(new Error(record.skipReason || 'Invite was not sent.'), { status: 400, record, delivery, player, game });
+  }
+  if (!(record.delivered || record.stub)) {
+    throw Object.assign(new Error(record.error || 'Could not send the invite.'), { status: 502, record, delivery, player, game });
+  }
+  return { ok: true, player, game, record, delivery };
+}
+
 async function runInviteJob(now = new Date(), opts = {}) {
   let game;
   if (!opts.force) {
@@ -1132,18 +1186,10 @@ async function runInviteJob(now = new Date(), opts = {}) {
   }
   const players = await listPlayers({ includeInactive: false });
   const st = await getSettings();
-  const fields = await gameMailFields(game, st);
   const sent = [];
   const records = [];
   for (const p of players) {
-    const built = mail.invite({ ...fields, ...rsvpChoiceUrls(p) });
-    records.push(await notify.sendEmail({
-      to: p.email,
-      subject: built.subject,
-      text: built.text,
-      html: built.html,
-      meta: { kind: 'invite', gameId: game.id, playerId: p.id },
-    }));
+    records.push(await sendInviteEmail(p, game, st));
     sent.push(p.email);
   }
   const delivery = notify.deliveryCounts(records);
@@ -1692,6 +1738,8 @@ module.exports = {
   cancelScheduledAnnouncement,
   runScheduledAnnouncementsJob,
   audienceLabel,
+  sendInviteEmail,
+  resendInviteToPlayer,
   runInviteJob,
   runReminderJob,
   runGameDaySummaryJob,

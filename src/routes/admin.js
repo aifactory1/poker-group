@@ -104,6 +104,16 @@ router.post('/dashboard/rsvp/:playerId', async (req, res, next) => {
   res.redirect('/#attendees');
 });
 
+router.post('/dashboard/resend-invite/:playerId', async (req, res) => {
+  try {
+    const result = await svc.resendInviteToPlayer(req.params.playerId);
+    req.flash('ok', 'Invite sent to ' + result.player.name + '.');
+  } catch (err) {
+    req.flash('error', err.message);
+  }
+  res.redirect('/#attendees');
+});
+
 router.post('/dashboard/cancel', async (req, res) => {
   try {
     const game = await svc.nextPlayerFacingGame();

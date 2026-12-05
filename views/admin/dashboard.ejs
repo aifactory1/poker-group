@@ -74,6 +74,7 @@
               <th class="col-center" scope="col">RSVP</th>
               <th class="col-center" scope="col">Party size</th>
               <th scope="col">Message</th>
+              <th scope="col"><span class="sr-only">Invite</span></th>
             </tr>
           </thead>
           <tbody>
@@ -106,6 +107,14 @@
                     <span class="vis-tag"><%= row.rsvp.message_visibility === 'group' ? 'Group' : 'Organizer only' %></span>
                     <%= row.rsvp.message %>
                   <% } else { %>—<% } %>
+                </td>
+                <td class="col-actions">
+                  <% if (game.status === 'scheduled') { %>
+                    <form method="post" action="/dashboard/resend-invite/<%= row.player.id %>" class="resend-invite-form" onsubmit="return confirm(<%= JSON.stringify('Resend this week\'s invite to ' + row.player.name + '?') %>);">
+                      <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+                      <button type="submit" class="btn btn-quiet btn-sm">Resend invite</button>
+                    </form>
+                  <% } %>
                 </td>
               </tr>
             <% }) %>

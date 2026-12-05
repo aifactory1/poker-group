@@ -484,6 +484,8 @@
     .attendees-wrap { overflow-x: auto; margin-top: .35rem; }
     #attendees-table { min-width: 0; }
     #attendees-table th, #attendees-table td { padding: .5rem .4rem; }
+    #attendees-table td.col-actions { white-space: nowrap; text-align: right; width: 1%; }
+    #attendees-table .resend-invite-form { display: inline; margin: 0; }
     .rsvp-cell-btn, .rsvp-cell-text {
       font: inherit; font-weight: 700; text-transform: lowercase;
     }

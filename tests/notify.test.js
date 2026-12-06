@@ -225,6 +225,30 @@ describe('email templates', () => {
     assert.match(built.text, /- Every Friday morning/);
     assert.match(built.text, /Monday, December 7, 2026/);
   });
+
+  it('tells the organizer they can reply when a private message is answerable', () => {
+    const withReply = mail.privateMessage({
+      groupName: 'Poker Group',
+      playerName: 'Alan M',
+      dateLabel: 'Monday, December 7, 2026',
+      message: 'Is this site by Eric?',
+      canReply: true,
+    });
+    assert.match(withReply.subject, /message from Alan M/);
+    assert.match(withReply.text, /Is this site by Eric\?/);
+    assert.match(withReply.text, /Reply to this email to answer Alan M directly\./);
+    assert.match(withReply.html, /Is this site by Eric\?/);
+    assert.match(withReply.html, /Reply to this email to answer Alan M directly\./);
+
+    const noReply = mail.privateMessage({
+      groupName: 'Poker Group',
+      playerName: 'Alan M',
+      dateLabel: 'Monday, December 7, 2026',
+      message: 'Is this site by Eric?',
+    });
+    assert.doesNotMatch(noReply.text, /Reply to this email/);
+    assert.doesNotMatch(noReply.html, /Reply to this email/);
+  });
 });
 
 describe('notify.sendEmail', () => {
@@ -317,6 +341,53 @@ describe('notify.sendEmail', () => {
     assert.equal(rec.redirected, true);
     assert.doesNotMatch(JSON.stringify(rec), /re_test_key/);
     assert.doesNotMatch(opts.body, /re_test_key/);
+  });
+
+  it('passes a per-message replyTo through to Resend', async () => {
+    setEnv({
+      EMAIL_PROVIDER: 'resend',
+      RESEND_API_KEY: 're_test_key',
+      EMAIL_FROM: 'Poker Group <rsvp@myfavoritehand.com>',
+      EMAIL_REPLY_TO: 'ericwald@gmail.com',
+    });
+    const calls = mockFetch(() => jsonResponse(200, { id: 'email_reply' }));
+    const rec = await notify.sendEmail({
+      to: 'ericwald@gmail.com',
+      subject: 'Poker Group — message from Alan M',
+      text: 'A note',
+      replyTo: 'miklofskyalan@gmail.com',
+    });
+    assert.equal(calls.length, 1);
+    const body = JSON.parse(calls[0].opts.body);
+    assert.equal(body.reply_to, 'miklofskyalan@gmail.com');
+    assert.equal(rec.replyTo, 'miklofskyalan@gmail.com');
+    assert.equal(rec.delivered, true);
+  });
+
+  it('falls back to EMAIL_REPLY_TO when replyTo is omitted or invalid', async () => {
+    setEnv({
+      EMAIL_PROVIDER: 'resend',
+      RESEND_API_KEY: 're_test_key',
+      EMAIL_FROM: 'Poker Group <rsvp@myfavoritehand.com>',
+      EMAIL_REPLY_TO: 'ericwald@gmail.com',
+    });
+    const calls = mockFetch(() => jsonResponse(200, { id: 'email_fallback' }));
+    const omitted = await notify.sendEmail({
+      to: 'real.player@gmail.com',
+      subject: 'Invite',
+      text: 'RSVP',
+    });
+    const invalid = await notify.sendEmail({
+      to: 'real.player@gmail.com',
+      subject: 'Invite',
+      text: 'RSVP',
+      replyTo: 'not-an-email',
+    });
+    assert.equal(calls.length, 2);
+    assert.equal(JSON.parse(calls[0].opts.body).reply_to, 'ericwald@gmail.com');
+    assert.equal(JSON.parse(calls[1].opts.body).reply_to, 'ericwald@gmail.com');
+    assert.equal(omitted.replyTo, 'ericwald@gmail.com');
+    assert.equal(invalid.replyTo, 'ericwald@gmail.com');
   });
 
   it('returns the exact Resend error when the API rejects the message', async () => {

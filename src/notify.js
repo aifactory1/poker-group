@@ -242,7 +242,7 @@ async function sendViaResend({ from, to, subject, text, html, replyTo }) {
   return last;
 }
 
-async function sendEmail({ to, subject, text, html, meta }) {
+async function sendEmail({ to, subject, text, html, meta, replyTo } = {}) {
   const originalTo = String(to || '').trim();
   const testTo = config.emailTestTo;
   const useResend = provider() === 'resend';
@@ -251,6 +251,9 @@ async function sendEmail({ to, subject, text, html, meta }) {
   let skipped = false;
   let skipReason = null;
   let redirected = false;
+  const resolvedReplyTo = looksLikeEmail(replyTo)
+    ? String(replyTo).trim()
+    : (config.emailReplyTo || '');
 
   if (testTo) {
     finalTo = testTo;
@@ -271,6 +274,7 @@ async function sendEmail({ to, subject, text, html, meta }) {
     text: text || '',
     html: html || null,
     meta: meta || null,
+    replyTo: resolvedReplyTo || null,
     provider: useResend ? 'resend' : 'log',
     redirected,
     skipped,
@@ -291,7 +295,7 @@ async function sendEmail({ to, subject, text, html, meta }) {
     subject: finalSubject,
     text: text || '',
     html: html || null,
-    replyTo: config.emailReplyTo,
+    replyTo: resolvedReplyTo,
   });
   return await log('email', {
     ...basePayload,
@@ -458,6 +462,7 @@ module.exports = {
   formatDelivery,
   formatLogLine,
   isExampleEmail,
+  looksLikeEmail,
   RESEND_URL,
   DEFAULT_PACE_MS,
   DEFAULT_RETRY_MS,

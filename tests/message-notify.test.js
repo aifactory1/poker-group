@@ -200,4 +200,46 @@ describe('private message notify debounce', () => {
     assert.equal((await privateLogsSince(before)).length, 0);
   });
 
+  it('sets Reply-To to the player email so the organizer can answer them directly', async () => {
+    const before = await logIds();
+    await svc.saveRsvp(player.id, game.id, {
+      status: 'yes',
+      party_size: 1,
+      message: 'Is this site by Eric?',
+      message_visibility: 'organizer',
+    });
+    assert.equal((await svc.runPendingMessageNotifyJob(quietNow())).sent, 1);
+    const emails = privateEmails(await privateLogsSince(before));
+    assert.equal(emails.length, 1);
+    const payload = JSON.parse(emails[0].payload);
+    assert.equal(payload.replyTo, player.email);
+    assert.match(payload.text, /Reply to this email to answer Alan M directly\./);
+    assert.match(payload.html, /Reply to this email to answer Alan M directly\./);
+  });
+
+  it('falls back to the default Reply-To when the player has no email', async () => {
+    const prevReplyTo = process.env.EMAIL_REPLY_TO;
+    process.env.EMAIL_REPLY_TO = 'ericwald@gmail.com';
+    try {
+      await getDb().run('UPDATE players SET email = ? WHERE id = ?', ['', player.id]);
+      const before = await logIds();
+      await svc.saveRsvp(player.id, game.id, {
+        status: 'yes',
+        party_size: 1,
+        message: 'Please call me instead',
+        message_visibility: 'organizer',
+      });
+      assert.equal((await svc.runPendingMessageNotifyJob(quietNow())).sent, 1);
+      const emails = privateEmails(await privateLogsSince(before));
+      assert.equal(emails.length, 1);
+      const payload = JSON.parse(emails[0].payload);
+      assert.equal(payload.replyTo, 'ericwald@gmail.com');
+      assert.doesNotMatch(payload.text, /Reply to this email/);
+      assert.doesNotMatch(payload.html || '', /Reply to this email/);
+    } finally {
+      if (prevReplyTo === undefined) delete process.env.EMAIL_REPLY_TO;
+      else process.env.EMAIL_REPLY_TO = prevReplyTo;
+    }
+  });
+
 });

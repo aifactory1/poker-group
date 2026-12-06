@@ -394,13 +394,17 @@ function announcement(data) {
 function privateMessage(data) {
   const group = data.groupName || 'Poker Group';
   const subject = group + ' — message from ' + data.playerName;
+  const replyHint = data.canReply
+    ? 'Reply to this email to answer ' + data.playerName + ' directly.'
+    : '';
   const text =
     data.playerName +
     ' sent a private message about ' +
     data.dateLabel +
     ':\n\n' +
     data.message +
-    '\n';
+    '\n' +
+    (replyHint ? '\n' + replyHint + '\n' : '');
   const html = wrap({
     groupName: group,
     title: subject,
@@ -409,7 +413,8 @@ function privateMessage(data) {
       heading('Message from ' + data.playerName) +
       para('About ' + data.dateLabel + '.') +
       '<blockquote style="margin:0 0 16px;padding:12px 16px;border-left:3px solid #0f5c38;background:#f4f0e6;' +
-      'font-size:16px;line-height:1.5;color:#1a1a1a;">' + textToHtml(data.message) + '</blockquote>',
+      'font-size:16px;line-height:1.5;color:#1a1a1a;">' + textToHtml(data.message) + '</blockquote>' +
+      (replyHint ? para(replyHint) : ''),
   });
   return { subject, text, html };
 }

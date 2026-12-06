@@ -834,11 +834,14 @@ async function sendOrganizerPrivateMessage({ player, game, message }) {
   if (!msg) return;
   const st = await getSettings();
   const emails = await organizerNotifyEmails();
+  const playerEmail = String((player && player.email) || '').trim();
+  const replyTo = notify.looksLikeEmail(playerEmail) ? playerEmail : undefined;
   const built = mail.privateMessage({
     groupName: st.group_name,
     playerName: player.name,
     dateLabel: formatNiceDate(game.game_date),
     message: msg,
+    canReply: !!replyTo,
   });
   for (const to of emails) {
     await notify.sendEmail({
@@ -846,6 +849,7 @@ async function sendOrganizerPrivateMessage({ player, game, message }) {
       subject: built.subject,
       text: built.text,
       html: built.html,
+      replyTo,
       meta: { kind: 'private_message', gameId: game.id, playerId: player.id, visibility: 'organizer' },
     });
   }

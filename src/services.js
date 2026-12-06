@@ -797,15 +797,41 @@ async function organizerNotifyEmails() {
   return emails;
 }
 
-async function notifyForRsvpMessage({ player, game, previous, saved }) {
-  const msg = saved && saved.message ? String(saved.message).trim() : '';
-  if (!msg) return;
-  const vis = saved.message_visibility === 'group' ? 'group' : 'organizer';
+const MESSAGE_NOTIFY_QUIET_MS = 2 * 60 * 1000;
+
+function rsvpMessageVisibility(row) {
+  return row && row.message_visibility === 'group' ? 'group' : 'organizer';
+}
+
+function rsvpMessageText(row) {
+  return row && row.message ? String(row.message).trim() : '';
+}
+
+async function setMessageNotifyPending(rsvpId, pendingAt) {
+  await getDb().run(
+    `UPDATE rsvps SET message_notify_pending_at = ? WHERE id = ?`,
+    [pendingAt, rsvpId]
+  );
+}
+
+async function notifyForRsvpMessage({ previous, saved }) {
+  if (!saved) return;
+  const msg = rsvpMessageText(saved);
+  const vis = rsvpMessageVisibility(saved);
   const changed = !previous
-    || String(previous.message || '').trim() !== msg
-    || (previous.message_visibility === 'group' ? 'group' : 'organizer') !== vis;
+    || rsvpMessageText(previous) !== msg
+    || rsvpMessageVisibility(previous) !== vis;
   if (!changed) return;
-  if (vis !== 'organizer') return;
+  if (!msg || vis !== 'organizer') {
+    await setMessageNotifyPending(saved.id, null);
+    return;
+  }
+  await setMessageNotifyPending(saved.id, nowIso());
+}
+
+async function sendOrganizerPrivateMessage({ player, game, message }) {
+  const msg = String(message || '').trim();
+  if (!msg) return;
   const st = await getSettings();
   const emails = await organizerNotifyEmails();
   const built = mail.privateMessage({
@@ -832,6 +858,48 @@ async function notifyForRsvpMessage({ player, game, previous, saved }) {
     visibility: 'organizer',
     recipients: emails,
   });
+}
+
+async function runPendingMessageNotifyJob(now = new Date()) {
+  const cutoff = new Date(now.getTime() - MESSAGE_NOTIFY_QUIET_MS).toISOString();
+  const due = await getDb().all(
+    `SELECT * FROM rsvps
+     WHERE message_notify_pending_at IS NOT NULL
+       AND message_notify_pending_at <= ?
+     ORDER BY message_notify_pending_at ASC, id ASC`,
+    [cutoff]
+  );
+  const sent = [];
+  const failed = [];
+  for (const row of due || []) {
+    const claimed = await getDb().run(
+      `UPDATE rsvps
+       SET message_notify_pending_at = NULL
+       WHERE id = ? AND message_notify_pending_at = ?`,
+      [row.id, row.message_notify_pending_at]
+    );
+    if (!Number(claimed.changes)) continue;
+    try {
+      const current = await getDb().get('SELECT * FROM rsvps WHERE id = ?', [row.id]);
+      const msg = rsvpMessageText(current);
+      const vis = rsvpMessageVisibility(current);
+      if (!current || !msg || vis !== 'organizer') continue;
+      const player = await getPlayer(current.player_id);
+      const game = await getGame(current.game_night_id);
+      if (!player || !game) continue;
+      await sendOrganizerPrivateMessage({ player, game, message: msg });
+      sent.push({ rsvpId: current.id, playerId: player.id, gameId: game.id });
+    } catch (err) {
+      await getDb().run(
+        `UPDATE rsvps
+         SET message_notify_pending_at = ?
+         WHERE id = ? AND message_notify_pending_at IS NULL`,
+        [row.message_notify_pending_at, row.id]
+      );
+      failed.push({ rsvpId: row.id, error: err && err.message ? err.message : String(err) });
+    }
+  }
+  return { ok: true, sent: sent.length, failed: failed.length, results: sent, errors: failed };
 }
 
 async function publicWhosPlaying(game) {
@@ -1737,6 +1805,8 @@ module.exports = {
   getScheduledAnnouncement,
   cancelScheduledAnnouncement,
   runScheduledAnnouncementsJob,
+  runPendingMessageNotifyJob,
+  MESSAGE_NOTIFY_QUIET_MS,
   audienceLabel,
   sendInviteEmail,
   resendInviteToPlayer,

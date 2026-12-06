@@ -129,7 +129,7 @@ describe('services: players, calendar, RSVP, tallies', () => {
     assert.ok(logs.length > 0);
   });
 
-  it('notifies the organizer immediately for a private message, and includes public messages in reminder and game-day summary', async () => {
+  it('notifies the organizer after a quiet period for a private message, and includes public messages in reminder and game-day summary', async () => {
     const game = await svc.nextScheduledGame();
     const chris = await svc.getPlayerByEmail('chris@example.com');
     const before = await getDb().all("SELECT * FROM job_logs WHERE job_type = 'email'");
@@ -141,6 +141,9 @@ describe('services: players, calendar, RSVP, tallies', () => {
       message: 'Running late, tell Eric only',
       message_visibility: 'organizer',
     });
+    const beforeFlush = await getDb().all("SELECT * FROM job_logs WHERE job_type IN ('email', 'organizer_message')");
+    assert.equal(beforeFlush.filter((l) => !beforeIds.has(l.id)).length, 0);
+    await svc.runPendingMessageNotifyJob(new Date(Date.now() + svc.MESSAGE_NOTIFY_QUIET_MS + 1000));
     const afterPrivate = await getDb().all("SELECT * FROM job_logs WHERE job_type IN ('email', 'organizer_message')");
     const newPrivate = afterPrivate.filter((l) => !beforeIds.has(l.id));
     assert.ok(newPrivate.some((l) => l.job_type === 'organizer_message' && String(l.payload).includes('Running late, tell Eric only')));

@@ -51,6 +51,7 @@ const ALTERS = [
   { table: 'game_nights', column: 'host_id', ddl: 'INTEGER' },
   { table: 'rsvps', column: 'set_by_name', ddl: 'TEXT' },
   { table: 'rsvps', column: 'set_by_kind', ddl: 'TEXT' },
+  { table: 'rsvps', column: 'message_notify_pending_at', ddl: 'TEXT' },
   { table: 'admin_users', column: 'role', ddl: "TEXT NOT NULL DEFAULT 'owner'" },
   { table: 'admin_users', column: 'player_id', ddl: 'INTEGER' },
   { table: 'setup_tokens', column: 'purpose', ddl: "TEXT NOT NULL DEFAULT 'owner'" },

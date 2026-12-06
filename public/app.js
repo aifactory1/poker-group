@@ -106,16 +106,20 @@
     var extrasTimer;
     function saveExtrasSoon() {
       clearTimeout(extrasTimer);
-      extrasTimer = setTimeout(function () { saveRsvp(); }, 400);
+      extrasTimer = setTimeout(function () { saveRsvp(); }, 800);
+    }
+    function saveExtrasNow(choice) {
+      clearTimeout(extrasTimer);
+      return saveRsvp(choice);
     }
     var guests = document.getElementById('rsvp-guests');
     var message = document.getElementById('rsvp-message');
     var vis = document.getElementById('rsvp-visibility');
-    if (guests) guests.addEventListener('change', function () { saveRsvp(); });
-    if (vis) vis.addEventListener('change', function () { saveRsvp(); });
+    if (guests) guests.addEventListener('change', function () { saveExtrasNow(); });
+    if (vis) vis.addEventListener('change', function () { saveExtrasNow(); });
     if (message) {
       message.addEventListener('input', saveExtrasSoon);
-      message.addEventListener('blur', function () { saveRsvp(); });
+      message.addEventListener('blur', function () { saveExtrasNow(); });
     }
 
     form.addEventListener('submit', function (ev) {
@@ -124,7 +128,7 @@
       if (guestsEl) guestsEl.disabled = false;
       var status = (document.getElementById('rsvp-status') || {}).value;
       if (!status) return;
-      saveRsvp(status);
+      saveExtrasNow(status);
     });
   }
 

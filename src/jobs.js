@@ -41,6 +41,13 @@ async function tick(now = new Date()) {
     console.log('[jobs] scheduled announcements', 'failed=' + scheduled.failed);
   }
 
+  const pendingMessages = await svc.runPendingMessageNotifyJob(now);
+  if (pendingMessages && pendingMessages.sent) {
+    console.log('[jobs] pending message notifications', 'sent=' + pendingMessages.sent);
+  } else if (pendingMessages && pendingMessages.failed) {
+    console.log('[jobs] pending message notifications', 'failed=' + pendingMessages.failed);
+  }
+
   if (dow === Number(st.invite_weekday) && hhmm >= st.invite_time && !already('invite', iso, st.invite_time)) {
     const result = await svc.runInviteJob(now);
     mark('invite', iso, st.invite_time);

@@ -90,6 +90,7 @@ const SQLITE_SCHEMA = [
     message_visibility TEXT NOT NULL DEFAULT 'organizer',
     set_by_name TEXT,
     set_by_kind TEXT,
+    message_notify_pending_at TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
     UNIQUE (player_id, game_night_id),

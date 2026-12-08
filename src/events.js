@@ -1,0 +1,655 @@
+'use strict';
+
+/**
+ * Special events: occasional one-off get-togethers (a quarterly dinner, say) with RSVP.
+ *
+ * Everything here uses its own tables (events, event_rsvps, event_invites) and its own
+ * email templates. Nothing in this file reads or writes game_nights, rsvps or job_runs,
+ * so the weekly Monday game and its jobs are unaffected.
+ */
+
+const { getDb, nowIso } = require('./db');
+const svc = require('./services');
+const notify = require('./notify');
+const mail = require('./email-templates');
+const { config } = require('./config');
+const {
+  todayISO,
+  addDaysISO,
+  formatNiceDate,
+  formatEventDay,
+  formatTime12,
+  phoenixDateTime,
+} = require('./dates');
+
+const REMINDER_TIME = '10:00'; // Phoenix wall time on the reminder day
+const REMINDER_DAYS_BEFORE_EVENT = 2;
+const DEFAULT_DEADLINE_DAYS_BEFORE = 7;
+const MESSAGE_NOTIFY_QUIET_MS = svc.MESSAGE_NOTIFY_QUIET_MS || 2 * 60 * 1000;
+
+function httpError(message, status) {
+  return Object.assign(new Error(message), { status: status || 400 });
+}
+
+function isIsoDate(v) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(v || ''))) return false;
+  const d = new Date(v + 'T12:00:00Z');
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
+}
+
+function isHHMM(v) {
+  return /^([01]\d|2[0-3]):[0-5]\d$/.test(String(v || ''));
+}
+
+function hasEmail(player) {
+  return !!String((player && player.email) || '').trim();
+}
+
+// ---------- reading ----------
+
+async function getEvent(id) {
+  const n = Number(id);
+  if (!Number.isInteger(n) || n <= 0) return undefined;
+  return await getDb().get('SELECT * FROM events WHERE id = ?', [n]);
+}
+
+function eventStart(event) {
+  return phoenixDateTime(event.event_date, event.start_time);
+}
+
+function isPast(event, now = new Date()) {
+  return event.event_date < todayISO(now);
+}
+
+async function listUpcomingEvents(now = new Date()) {
+  return await getDb().all(
+    `SELECT * FROM events WHERE status = 'scheduled' AND event_date >= ?
+     ORDER BY event_date ASC, start_time ASC, id ASC`,
+    [todayISO(now)]
+  );
+}
+
+async function listOtherEvents(now = new Date(), limit = 20) {
+  return await getDb().all(
+    `SELECT * FROM events WHERE status <> 'scheduled' OR event_date < ?
+     ORDER BY event_date DESC, id DESC LIMIT ?`,
+    [todayISO(now), limit]
+  );
+}
+
+function whenShort(event) {
+  return formatEventDay(event.event_date) + ', ' + formatTime12(event.start_time);
+}
+
+function eventUrls(player, event) {
+  const base = config.baseUrl + '/rsvp/' + player.rsvp_token + '/event/' + event.id;
+  return {
+    rsvpUrl: base,
+    yesUrl: base + '?choice=yes',
+    noUrl: base + '?choice=no',
+    maybeUrl: base + '?choice=maybe',
+    whosUrl: base + '/whos',
+  };
+}
+
+async function eventMailFields(event, settings) {
+  const st = settings || await svc.getSettings();
+  return {
+    groupName: st.group_name,
+    title: event.title,
+    whenShort: whenShort(event),
+    dateLabel: formatNiceDate(event.event_date),
+    timeLabel: formatTime12(event.start_time),
+    location: event.location,
+    notes: event.notes,
+    deadlineLabel: event.rsvp_deadline ? formatEventDay(event.rsvp_deadline) : '',
+  };
+}
+
+// ---------- create / edit ----------
+
+function cleanInput(input, { existing, now }) {
+  const title = String((input && input.title) || '').trim();
+  const date = String((input && input.event_date) || '').trim();
+  const time = String((input && input.start_time) || '').trim();
+  const location = String((input && input.location) || '').trim();
+  const notes = String((input && input.notes) || '').trim();
+  let deadline = String((input && input.rsvp_deadline) || '').trim();
+  if (!title) throw httpError('Give the event a title.');
+  if (title.length > 100) throw httpError('The title is too long (100 characters max).');
+  if (!isIsoDate(date)) throw httpError('Pick a date for the event.');
+  if (!isHHMM(time)) throw httpError('Pick a start time for the event.');
+  if (!location) throw httpError('Add a location or address.');
+  if (location.length > 300) throw httpError('The location is too long (300 characters max).');
+  if (notes.length > 1000) throw httpError('The notes are too long (1000 characters max).');
+  const today = todayISO(now);
+  const dateChanged = !existing || existing.event_date !== date || existing.start_time !== time;
+  if (dateChanged && phoenixDateTime(date, time).getTime() <= now.getTime()) {
+    throw httpError('That date and time is already in the past.');
+  }
+  if (!deadline) {
+    const back = addDaysISO(date, -DEFAULT_DEADLINE_DAYS_BEFORE);
+    deadline = back < today ? today : back;
+  }
+  if (!isIsoDate(deadline)) throw httpError('Pick a valid RSVP-by date.');
+  if (deadline > date) throw httpError('The RSVP-by date must be on or before the event date.');
+  if ((!existing || existing.rsvp_deadline !== deadline) && deadline < today) {
+    throw httpError('The RSVP-by date is already in the past.');
+  }
+  return { title, event_date: date, start_time: time, location, notes, rsvp_deadline: deadline };
+}
+
+async function createEvent(input, { sendInvites = false, now = new Date() } = {}) {
+  const v = cleanInput(input, { existing: null, now });
+  const ts = nowIso();
+  const res = await getDb().run(
+    `INSERT INTO events (title, event_date, start_time, location, notes, rsvp_deadline, status, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, 'scheduled', ?, ?)`,
+    [v.title, v.event_date, v.start_time, v.location, v.notes, v.rsvp_deadline, ts, ts]
+  );
+  const event = await getEvent(res.lastInsertRowid);
+  await notify.log('event_created', { eventId: event.id, title: event.title, event_date: event.event_date });
+  let invites = null;
+  if (sendInvites) invites = await sendEventInvites(event.id, { now });
+  return { event: await getEvent(event.id), invites };
+}
+
+function describeChanges(before, after) {
+  const changes = [];
+  if (before.event_date !== after.event_date) {
+    changes.push('Date: ' + formatEventDay(before.event_date) + ' → ' + formatEventDay(after.event_date));
+  }
+  if (before.start_time !== after.start_time) {
+    changes.push('Time: ' + formatTime12(before.start_time) + ' → ' + formatTime12(after.start_time));
+  }
+  if (before.location !== after.location) {
+    changes.push('Location: ' + (before.location || 'not set') + ' → ' + after.location);
+  }
+  return changes;
+}
+
+async function invitedPlayers(eventId) {
+  const rows = await getDb().all(
+    `SELECT p.* FROM event_invites i JOIN players p ON p.id = i.player_id
+     WHERE i.event_id = ? AND p.active = 1
+     ORDER BY lower(p.name), p.id`,
+    [eventId]
+  );
+  return (rows || []).filter(hasEmail);
+}
+
+async function hasInvites(eventId) {
+  const row = await getDb().get('SELECT COUNT(*) AS n FROM event_invites WHERE event_id = ?', [eventId]);
+  return Number((row && (row.n != null ? row.n : row.count)) || 0) > 0;
+}
+
+async function updateEvent(id, input, { notifyChange = false, now = new Date() } = {}) {
+  const before = await getEvent(id);
+  if (!before) throw httpError('Event not found.', 404);
+  if (before.status === 'cancelled') throw httpError('This event is cancelled and can no longer be edited.');
+  if (isPast(before, now)) throw httpError('This event has already happened.');
+  const v = cleanInput(input, { existing: before, now });
+  await getDb().run(
+    `UPDATE events SET title = ?, event_date = ?, start_time = ?, location = ?, notes = ?, rsvp_deadline = ?, updated_at = ?
+     WHERE id = ?`,
+    [v.title, v.event_date, v.start_time, v.location, v.notes, v.rsvp_deadline, nowIso(), before.id]
+  );
+  const event = await getEvent(before.id);
+  const changes = describeChanges(before, event);
+  let notified = null;
+  if (notifyChange && changes.length && await hasInvites(event.id)) {
+    notified = await sendEventUpdate(event, changes);
+  }
+  return { event, changes, notified };
+}
+
+// ---------- email ----------
+
+function recordOk(record) {
+  return !!(record && (record.delivered || record.stub || record.skipped));
+}
+
+async function markInvited(eventId, playerId, now = new Date()) {
+  const ts = now.toISOString();
+  await getDb().run(
+    `INSERT INTO event_invites (event_id, player_id, sent_at) VALUES (?, ?, ?)
+     ON CONFLICT (event_id, player_id) DO UPDATE SET sent_at = excluded.sent_at`,
+    [eventId, playerId, ts]
+  );
+}
+
+async function sendEventInviteEmail(player, event, settings, now = new Date()) {
+  const fields = await eventMailFields(event, settings);
+  const built = mail.eventInvite({ ...fields, ...eventUrls(player, event) });
+  const record = await notify.sendEmail({
+    to: player.email,
+    subject: built.subject,
+    text: built.text,
+    html: built.html,
+    meta: { kind: 'event_invite', eventId: event.id, playerId: player.id },
+  });
+  if (recordOk(record)) await markInvited(event.id, player.id, now);
+  return record;
+}
+
+function assertOpen(event, now) {
+  if (!event) throw httpError('Event not found.', 404);
+  if (event.status === 'cancelled') throw httpError('This event is cancelled.');
+  if (isPast(event, now)) throw httpError('This event has already happened.');
+}
+
+/** Invite every active player with an email who has not been invited to this event yet. */
+async function sendEventInvites(eventId, { now = new Date() } = {}) {
+  const event = await getEvent(eventId);
+  assertOpen(event, now);
+  const players = (await svc.listPlayers({ includeInactive: false })).filter(hasEmail);
+  const already = new Set(
+    (await getDb().all('SELECT player_id FROM event_invites WHERE event_id = ?', [event.id]))
+      .map((r) => Number(r.player_id))
+  );
+  const todo = players.filter((p) => !already.has(Number(p.id)));
+  const st = await svc.getSettings();
+  const records = [];
+  for (const p of todo) records.push(await sendEventInviteEmail(p, event, st, now));
+  if (todo.length && !event.invited_at) {
+    await getDb().run('UPDATE events SET invited_at = ? WHERE id = ? AND invited_at IS NULL', [now.toISOString(), event.id]);
+  }
+  const delivery = notify.deliveryCounts(records);
+  await notify.log('event_invite_job', { eventId: event.id, title: event.title, count: todo.length, ...delivery });
+  return { count: todo.length, delivery, records };
+}
+
+async function countUninvited(eventId) {
+  const players = (await svc.listPlayers({ includeInactive: false })).filter(hasEmail);
+  const already = new Set(
+    (await getDb().all('SELECT player_id FROM event_invites WHERE event_id = ?', [eventId]))
+      .map((r) => Number(r.player_id))
+  );
+  return players.filter((p) => !already.has(Number(p.id))).length;
+}
+
+async function resendEventInvite(eventId, playerId, { now = new Date() } = {}) {
+  const event = await getEvent(eventId);
+  assertOpen(event, now);
+  const player = await svc.getPlayer(playerId);
+  if (!player) throw httpError('Player not found.', 404);
+  if (!Number(player.active)) throw httpError(player.name + ' is not an active player.');
+  if (!hasEmail(player)) throw httpError(player.name + ' has no email address.');
+  const record = await sendEventInviteEmail(player, event, undefined, now);
+  const delivery = notify.deliveryCounts([record]);
+  await notify.log('event_invite_resend', {
+    eventId: event.id,
+    title: event.title,
+    playerId: player.id,
+    playerName: player.name,
+    to: player.email,
+    count: 1,
+    ...delivery,
+  });
+  if (record.skipped) {
+    throw Object.assign(new Error(record.skipReason || 'Invite was not sent.'), { status: 400, record, delivery });
+  }
+  if (!(record.delivered || record.stub)) {
+    throw Object.assign(new Error(record.error || 'Could not send the invite.'), { status: 502, record, delivery });
+  }
+  return { ok: true, player, event, record, delivery };
+}
+
+async function sendEventUpdate(event, changes) {
+  const players = await invitedPlayers(event.id);
+  const st = await svc.getSettings();
+  const fields = await eventMailFields(event, st);
+  const records = [];
+  for (const p of players) {
+    const built = mail.eventUpdate({ ...fields, ...eventUrls(p, event), changes });
+    records.push(await notify.sendEmail({
+      to: p.email,
+      subject: built.subject,
+      text: built.text,
+      html: built.html,
+      meta: { kind: 'event_update', eventId: event.id, playerId: p.id },
+    }));
+  }
+  const delivery = notify.deliveryCounts(records);
+  await notify.log('event_update', { eventId: event.id, title: event.title, changes, count: players.length, ...delivery });
+  return { count: players.length, delivery, records };
+}
+
+async function cancelEvent(id, { reason, cancelledBy, now = new Date() } = {}) {
+  const event = await getEvent(id);
+  if (!event) throw httpError('Event not found.', 404);
+  if (event.status === 'cancelled') throw httpError('This event is already cancelled.');
+  if (isPast(event, now)) throw httpError('This event has already happened.');
+  const why = String(reason || '').trim().slice(0, 200);
+  const res = await getDb().run(
+    `UPDATE events SET status = 'cancelled', cancel_reason = ?, cancelled_at = ?, updated_at = ?
+     WHERE id = ? AND status = 'scheduled'`,
+    [why || null, nowIso(), nowIso(), event.id]
+  );
+  if (!Number(res.changes)) throw httpError('This event is already cancelled.');
+  await getDb().run('UPDATE event_rsvps SET message_notify_pending_at = NULL WHERE event_id = ?', [event.id]);
+  const cancelled = await getEvent(event.id);
+  const players = await invitedPlayers(event.id);
+  const fields = await eventMailFields(cancelled, await svc.getSettings());
+  const built = mail.eventCancel({ ...fields, reason: why, cancelledBy: cancelledBy || '' });
+  const records = [];
+  for (const p of players) {
+    records.push(await notify.sendEmail({
+      to: p.email,
+      subject: built.subject,
+      text: built.text,
+      html: built.html,
+      meta: { kind: 'event_cancel', eventId: event.id, playerId: p.id },
+    }));
+  }
+  const delivery = notify.deliveryCounts(records);
+  await notify.log('event_cancel', {
+    eventId: event.id,
+    title: event.title,
+    reason: why || null,
+    cancelledBy: cancelledBy || null,
+    count: players.length,
+    ...delivery,
+  });
+  return { event: cancelled, count: players.length, delivery, records };
+}
+
+// ---------- RSVPs ----------
+
+async function getEventRsvp(playerId, eventId) {
+  return await getDb().get('SELECT * FROM event_rsvps WHERE player_id = ? AND event_id = ?', [playerId, eventId]);
+}
+
+async function saveEventRsvp(playerId, eventId, { status, party_size, message, message_visibility, now = new Date() } = {}) {
+  const allowed = { yes: 1, no: 1, maybe: 1 };
+  if (!allowed[status]) throw httpError('Choose Yes, No, or Maybe');
+  const event = await getEvent(eventId);
+  if (!event) throw httpError('Event not found', 404);
+  if (event.status !== 'scheduled') throw httpError('This event is cancelled');
+  if (isPast(event, now)) throw httpError('This event has already happened');
+  const player = await svc.getPlayer(playerId);
+  if (!player) throw httpError('Player not found', 404);
+  const existing = await getEventRsvp(playerId, event.id);
+  let party = party_size != null
+    ? Math.max(1, Number(party_size) || 1)
+    : (existing && Number(existing.party_size)) || 1;
+  if (status !== 'yes') party = 1;
+  if (party > 12) party = 12;
+  const vis = message_visibility === 'group'
+    ? 'group'
+    : message_visibility === 'organizer'
+      ? 'organizer'
+      : (existing && existing.message_visibility) || 'organizer';
+  const msg = message != null ? String(message).trim() : (existing && existing.message) || '';
+  const ts = nowIso();
+  if (existing) {
+    await getDb().run(
+      `UPDATE event_rsvps SET status = ?, party_size = ?, message = ?, message_visibility = ?, updated_at = ? WHERE id = ?`,
+      [status, party, msg, vis, ts, existing.id]
+    );
+  } else {
+    await getDb().run(
+      `INSERT INTO event_rsvps (event_id, player_id, status, party_size, message, message_visibility, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [event.id, playerId, status, party, msg, vis, ts, ts]
+    );
+  }
+  const saved = await getEventRsvp(playerId, event.id);
+  await queueMessageNotify({ previous: existing, saved });
+  return saved;
+}
+
+function msgText(row) {
+  return row && row.message ? String(row.message).trim() : '';
+}
+
+function msgVis(row) {
+  return row && row.message_visibility === 'group' ? 'group' : 'organizer';
+}
+
+async function queueMessageNotify({ previous, saved }) {
+  if (!saved) return;
+  const msg = msgText(saved);
+  const vis = msgVis(saved);
+  const changed = !previous || msgText(previous) !== msg || msgVis(previous) !== vis;
+  if (!changed) return;
+  const pendingAt = msg && vis === 'organizer' ? nowIso() : null;
+  await getDb().run('UPDATE event_rsvps SET message_notify_pending_at = ? WHERE id = ?', [pendingAt, saved.id]);
+}
+
+async function tallyForEvent(event, players) {
+  const rsvps = event
+    ? await getDb().all('SELECT * FROM event_rsvps WHERE event_id = ?', [event.id])
+    : [];
+  const byPlayer = new Map(rsvps.map((r) => [Number(r.player_id), r]));
+  const list = players || await svc.listPlayers({ includeInactive: false });
+  let yesPeople = 0;
+  let yesPlayers = 0;
+  let no = 0;
+  let maybe = 0;
+  let unanswered = 0;
+  const invited = new Set(
+    event
+      ? (await getDb().all('SELECT player_id FROM event_invites WHERE event_id = ?', [event.id]))
+          .map((r) => Number(r.player_id))
+      : []
+  );
+  const rows = list.map((p) => {
+    const r = byPlayer.get(Number(p.id));
+    const wasInvited = invited.has(Number(p.id));
+    if (!r || !r.status) {
+      unanswered++;
+      return { player: p, rsvp: null, status: 'unanswered', coming: 0, invited: wasInvited };
+    }
+    if (r.status === 'yes') {
+      yesPlayers++;
+      yesPeople += svc.partyFor(r);
+    } else if (r.status === 'no') no++;
+    else if (r.status === 'maybe') maybe++;
+    else unanswered++;
+    return { player: p, rsvp: r, status: r.status, coming: svc.partyFor(r), invited: wasInvited };
+  });
+  return { yesPeople, yesPlayers, no, maybe, unanswered, rows };
+}
+
+async function publicEventWhos(event) {
+  const t = await tallyForEvent(event);
+  const rows = t.rows.map((row) => ({
+    name: row.player.name,
+    status: row.status,
+    coming: row.status === 'yes' ? row.coming : null,
+    publicMessage:
+      row.rsvp && row.rsvp.message && row.rsvp.message_visibility === 'group' ? row.rsvp.message : '',
+  }));
+  return { tally: t, rows, event };
+}
+
+// ---------- private note notification (debounced, same behavior as the game) ----------
+
+async function sendOrganizerEventMessage({ player, event, message }) {
+  const msg = String(message || '').trim();
+  if (!msg) return;
+  const st = await svc.getSettings();
+  const emails = await svc.organizerNotifyEmails();
+  const playerEmail = String((player && player.email) || '').trim();
+  const replyTo = notify.looksLikeEmail(playerEmail) ? playerEmail : undefined;
+  const built = mail.privateMessage({
+    groupName: st.group_name,
+    eventTitle: event.title,
+    playerName: player.name,
+    dateLabel: event.title + ' (' + whenShort(event) + ')',
+    message: msg,
+    canReply: !!replyTo,
+  });
+  for (const to of emails) {
+    await notify.sendEmail({
+      to,
+      subject: built.subject,
+      text: built.text,
+      html: built.html,
+      replyTo,
+      meta: { kind: 'event_private_message', eventId: event.id, playerId: player.id, visibility: 'organizer' },
+    });
+  }
+  await notify.log('event_organizer_message', {
+    eventId: event.id,
+    title: event.title,
+    playerId: player.id,
+    player: player.name,
+    message: msg,
+    visibility: 'organizer',
+    recipients: emails,
+  });
+}
+
+async function runPendingEventMessageNotifyJob(now = new Date()) {
+  const cutoff = new Date(now.getTime() - MESSAGE_NOTIFY_QUIET_MS).toISOString();
+  const due = await getDb().all(
+    `SELECT * FROM event_rsvps
+     WHERE message_notify_pending_at IS NOT NULL AND message_notify_pending_at <= ?
+     ORDER BY message_notify_pending_at ASC, id ASC`,
+    [cutoff]
+  );
+  const sent = [];
+  const failed = [];
+  for (const row of due || []) {
+    const claimed = await getDb().run(
+      `UPDATE event_rsvps SET message_notify_pending_at = NULL
+       WHERE id = ? AND message_notify_pending_at = ?`,
+      [row.id, row.message_notify_pending_at]
+    );
+    if (!Number(claimed.changes)) continue;
+    try {
+      const current = await getDb().get('SELECT * FROM event_rsvps WHERE id = ?', [row.id]);
+      if (!current || !msgText(current) || msgVis(current) !== 'organizer') continue;
+      const player = await svc.getPlayer(current.player_id);
+      const event = await getEvent(current.event_id);
+      if (!player || !event || event.status !== 'scheduled') continue;
+      await sendOrganizerEventMessage({ player, event, message: msgText(current) });
+      sent.push({ rsvpId: current.id, playerId: player.id, eventId: event.id });
+    } catch (err) {
+      await getDb().run(
+        `UPDATE event_rsvps SET message_notify_pending_at = ?
+         WHERE id = ? AND message_notify_pending_at IS NULL`,
+        [row.message_notify_pending_at, row.id]
+      );
+      failed.push({ rsvpId: row.id, error: err && err.message ? err.message : String(err) });
+    }
+  }
+  return { ok: true, sent: sent.length, failed: failed.length, results: sent, errors: failed };
+}
+
+// ---------- automatic reminder ----------
+
+/** Phoenix date the reminder goes out: 2 days before the event, or the day before the deadline if sooner. */
+function reminderDate(event) {
+  const byEvent = addDaysISO(event.event_date, -REMINDER_DAYS_BEFORE_EVENT);
+  const byDeadline = event.rsvp_deadline ? addDaysISO(event.rsvp_deadline, -1) : byEvent;
+  return byDeadline < byEvent ? byDeadline : byEvent;
+}
+
+function reminderAt(event) {
+  return phoenixDateTime(reminderDate(event), REMINDER_TIME);
+}
+
+async function lastInviteAt(eventId) {
+  const row = await getDb().get('SELECT MAX(sent_at) AS last FROM event_invites WHERE event_id = ?', [eventId]);
+  return row && row.last ? new Date(row.last) : null;
+}
+
+async function runEventReminderJob(now = new Date()) {
+  const events = await getDb().all(
+    `SELECT * FROM events WHERE status = 'scheduled' AND reminder_sent_at IS NULL AND event_date >= ?
+     ORDER BY event_date ASC, id ASC`,
+    [todayISO(now)]
+  );
+  const results = [];
+  for (const event of events || []) {
+    if (now.getTime() < reminderAt(event).getTime()) continue;
+    if (now.getTime() >= eventStart(event).getTime()) continue;
+    const lastInvite = await lastInviteAt(event.id);
+    if (!lastInvite) continue; // nobody invited yet; check again next minute
+    const claimed = await getDb().run(
+      `UPDATE events SET reminder_sent_at = ? WHERE id = ? AND reminder_sent_at IS NULL AND status = 'scheduled'`,
+      [nowIso(), event.id]
+    );
+    if (!Number(claimed.changes)) continue;
+    if (lastInvite.getTime() >= reminderAt(event).getTime()) {
+      // The invite itself went out after the reminder was due, so a reminder would be a duplicate.
+      await notify.log('event_reminder_job', { eventId: event.id, title: event.title, count: 0, skipped: 'invited after reminder time' });
+      results.push({ eventId: event.id, count: 0, skipped: true });
+      continue;
+    }
+    const players = await invitedPlayers(event.id);
+    const rsvps = await getDb().all('SELECT * FROM event_rsvps WHERE event_id = ?', [event.id]);
+    const byPlayer = new Map(rsvps.map((r) => [Number(r.player_id), r]));
+    const st = await svc.getSettings();
+    const fields = await eventMailFields(event, st);
+    const records = [];
+    let count = 0;
+    for (const p of players) {
+      const r = byPlayer.get(Number(p.id));
+      if (r && r.status === 'no') continue;
+      const built = mail.eventReminder({
+        ...fields,
+        ...eventUrls(p, event),
+        responseStatus: r && r.status ? r.status : 'unanswered',
+      });
+      records.push(await notify.sendEmail({
+        to: p.email,
+        subject: built.subject,
+        text: built.text,
+        html: built.html,
+        meta: { kind: 'event_reminder', eventId: event.id, playerId: p.id },
+      }));
+      count++;
+    }
+    const delivery = notify.deliveryCounts(records);
+    await notify.log('event_reminder_job', { eventId: event.id, title: event.title, count, ...delivery });
+    results.push({ eventId: event.id, count, delivery });
+  }
+  return { ok: true, sent: results.filter((r) => !r.skipped).length, results };
+}
+
+/** Called from the every-minute scheduler. Never throws, so it cannot disturb the Monday game jobs. */
+async function runEventJobs(now = new Date()) {
+  const out = { reminders: null, messages: null };
+  try {
+    out.reminders = await runEventReminderJob(now);
+  } catch (err) {
+    console.error('[jobs] event reminder failed', err);
+  }
+  try {
+    out.messages = await runPendingEventMessageNotifyJob(now);
+  } catch (err) {
+    console.error('[jobs] event message notify failed', err);
+  }
+  return out;
+}
+
+module.exports = {
+  getEvent,
+  listUpcomingEvents,
+  listOtherEvents,
+  createEvent,
+  updateEvent,
+  cancelEvent,
+  sendEventInvites,
+  countUninvited,
+  resendEventInvite,
+  sendEventUpdate,
+  hasInvites,
+  eventUrls,
+  eventMailFields,
+  whenShort,
+  reminderDate,
+  reminderAt,
+  getEventRsvp,
+  saveEventRsvp,
+  tallyForEvent,
+  publicEventWhos,
+  runEventReminderJob,
+  runPendingEventMessageNotifyJob,
+  runEventJobs,
+  isPast,
+};

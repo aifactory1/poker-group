@@ -1,0 +1,92 @@
+<%- include('../partials/header') %>
+<section>
+  <div class="card" id="event">
+    <p class="row-actions" style="margin:0 0 .5rem"><a class="btn btn-quiet btn-sm" href="/events">← All events</a></p>
+    <h2><%= event.title %></h2>
+    <p id="event-summary">
+      <strong>Date:</strong> <%= formatNiceDate(event.event_date) %><br />
+      <strong>Time:</strong> <%= formatTime12(event.start_time) %><br />
+      <strong>Where:</strong> <%= event.location %><br />
+      <strong>RSVP by:</strong> <%= formatNiceDate(event.rsvp_deadline) %>
+    </p>
+    <% if (event.notes) { %><p style="white-space:pre-line"><%= event.notes %></p><% } %>
+    <% if (event.status === 'cancelled') { %>
+      <p>
+        <span class="status-pill cancelled">Cancelled</span>
+        <% if (event.cancel_reason) { %><span class="muted"> <%= event.cancel_reason %></span><% } %>
+      </p>
+    <% } else if (past) { %>
+      <p><span class="status-pill off">Already happened</span></p>
+    <% } else { %>
+      <div class="stat-row" aria-live="polite">
+        <div class="stat yes"><div class="n"><%= tally.yesPeople %></div><div class="l">Yes (people, incl. guests)</div></div>
+        <div class="stat no"><div class="n"><%= tally.no %></div><div class="l">No</div></div>
+        <div class="stat maybe"><div class="n"><%= tally.maybe %></div><div class="l">Maybe</div></div>
+        <div class="stat unanswered"><div class="n"><%= tally.unanswered %></div><div class="l">No response</div></div>
+      </div>
+      <p class="muted">
+        <% if (invitedCount) { %>Invites sent to <%= invitedCount %> player<%= invitedCount === 1 ? '' : 's' %>.<% } else { %>No invites sent yet.<% } %>
+        <% if (!event.reminder_sent_at) { %> Automatic reminder: <%= formatNiceDate(reminderDate) %>, 10:00 AM.<% } else { %> Reminder sent.<% } %>
+      </p>
+      <div class="row-actions">
+        <a class="btn btn-secondary" id="edit-event-btn" href="/events/<%= event.id %>/edit">Edit</a>
+        <% if (uninvited > 0) { %>
+          <form method="post" action="/events/<%= event.id %>/send-invites" onsubmit="return confirm(<%= JSON.stringify('Email the invite to ' + uninvited + ' player' + (uninvited === 1 ? '' : 's') + '?') %>);">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+            <button type="submit" class="btn btn-primary" id="send-invites-btn"><%= invitedCount ? 'Invite the rest' : 'Send invites' %> (<%= uninvited %>)</button>
+          </form>
+        <% } %>
+      </div>
+      <div class="cancel-game-box">
+        <form method="post" action="/events/<%= event.id %>/cancel" id="cancel-event-form" onsubmit="return confirm(<%= JSON.stringify('Cancel ' + event.title + '? ' + (invitedCount ? invitedCount + ' invited player' + (invitedCount === 1 ? '' : 's') + ' will be emailed.' : 'No one has been invited yet.')) %>);">
+          <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+          <label class="field">Optional reason
+            <input type="text" name="reason" maxlength="200" placeholder="e.g. The restaurant had to close" aria-label="Optional cancellation reason" />
+          </label>
+          <div class="row-actions">
+            <button type="submit" class="btn btn-danger" id="cancel-event-btn">Cancel this event</button>
+          </div>
+        </form>
+      </div>
+    <% } %>
+    <h3 id="attendees" tabindex="-1">Who's coming</h3>
+    <div class="attendees-wrap">
+      <table id="attendees-table">
+        <thead>
+          <tr>
+            <th scope="col">Player</th>
+            <th class="col-center" scope="col">RSVP</th>
+            <th class="col-center" scope="col">Party size</th>
+            <th scope="col">Message</th>
+            <th scope="col"><span class="sr-only">Invite</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          <% tally.rows.forEach(function (row) { %>
+            <% var statusLabel = row.status === 'unanswered' ? '—' : row.status; %>
+            <tr>
+              <td><%= row.player.name %></td>
+              <td class="col-center"><span class="rsvp-cell-text is-<%= row.status %>"><%= statusLabel %></span></td>
+              <td class="col-center"><%= row.status === 'yes' ? row.coming : '—' %></td>
+              <td>
+                <% if (row.rsvp && row.rsvp.message) { %>
+                  <span class="vis-tag"><%= row.rsvp.message_visibility === 'group' ? 'Group' : 'Organizer only' %></span>
+                  <%= row.rsvp.message %>
+                <% } else { %>—<% } %>
+              </td>
+              <td class="col-actions">
+                <% if (event.status === 'scheduled' && !past) { %>
+                  <form method="post" action="/events/<%= event.id %>/resend-invite/<%= row.player.id %>" class="resend-invite-form" onsubmit="return confirm(<%= JSON.stringify((row.invited ? 'Resend' : 'Send') + ' the invite for ' + event.title + ' to ' + row.player.name + '?') %>);">
+                    <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+                    <button type="submit" class="btn btn-quiet btn-sm"><%= row.invited ? 'Resend invite' : 'Send invite' %></button>
+                  </form>
+                <% } %>
+              </td>
+            </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+<%- include('../partials/footer') %>

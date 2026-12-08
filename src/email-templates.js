@@ -393,7 +393,9 @@ function announcement(data) {
 
 function privateMessage(data) {
   const group = data.groupName || 'Poker Group';
-  const subject = group + ' — message from ' + data.playerName;
+  const subject = data.eventTitle
+    ? data.eventTitle + ' — message from ' + data.playerName
+    : group + ' — message from ' + data.playerName;
   const replyHint = data.canReply
     ? 'Reply to this email to answer ' + data.playerName + ' directly.'
     : '';
@@ -458,7 +460,132 @@ function skippedMondayPing(data) {
   return { subject, text, html };
 }
 
+// ---- Special events (one-off get-togethers, never the Monday game) ----
+
+const EVENT_TAG = 'Special event — this is separate from the Monday game.';
+
+function eventSubject(data) {
+  return data.title + ': ' + data.whenShort;
+}
+
+function eventDetailsText(data) {
+  let out = data.dateLabel + '\n' + data.timeLabel + '\n';
+  if (data.location) out += 'Where: ' + data.location + '\n';
+  if (data.notes) out += '\n' + data.notes + '\n';
+  if (data.deadlineLabel) out += '\nPlease RSVP by ' + data.deadlineLabel + '.\n';
+  return out;
+}
+
+function eventDetailsHtml(data) {
+  const rows = [escapeHtml(data.dateLabel), escapeHtml(data.timeLabel)];
+  if (data.location) rows.push('<strong>Where: ' + escapeHtml(data.location) + '</strong>');
+  return (
+    '<p style="margin:0 0 16px;font-size:16px;line-height:1.55;color:#1a1a1a;">' + rows.join('<br>\n') + '</p>' +
+    (data.notes
+      ? '<p style="margin:0 0 16px;font-size:15px;line-height:1.5;color:#1a1a1a;">' + textToHtml(data.notes) + '</p>'
+      : '') +
+    (data.deadlineLabel
+      ? '<p style="margin:0 0 8px;font-size:14px;color:#555;">Please RSVP by ' + escapeHtml(data.deadlineLabel) + '.</p>'
+      : '')
+  );
+}
+
+function eventTagHtml() {
+  return '<p style="margin:0 0 6px;font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#8a6a00;">' +
+    'Special event</p>';
+}
+
+function eventInvite(data) {
+  const group = data.groupName || 'Poker Group';
+  const subject = eventSubject(data) + ' — can you make it?';
+  const text =
+    'You\'re invited: ' + data.title + '\n' + EVENT_TAG + '\n\n' +
+    eventDetailsText(data) + '\n' + rsvpTextLinks(data);
+  const html = wrap({
+    groupName: group,
+    title: subject,
+    preheader: 'Special event: ' + data.title + ' on ' + data.dateLabel + '. Tap Yes, No or Maybe.',
+    bodyHtml:
+      eventTagHtml() +
+      heading(data.title) +
+      eventDetailsHtml(data) +
+      rsvpButtons(data) +
+      '<p style="margin:12px 0 0;font-size:13px;color:#777;">' + escapeHtml(EVENT_TAG) + '</p>',
+  });
+  return { subject, text, html };
+}
+
+function eventReminder(data) {
+  const group = data.groupName || 'Poker Group';
+  const subject = 'Reminder: ' + eventSubject(data);
+  let lead;
+  if (data.responseStatus === 'yes') lead = 'You\'re down as a Yes. Still good? Tap a button to change your answer.';
+  else if (data.responseStatus === 'maybe') lead = 'You\'re down as a Maybe. Can you let us know for sure?';
+  else lead = 'We haven\'t heard from you yet. Can you make it?';
+  const text =
+    'Reminder: ' + data.title + '\n' + EVENT_TAG + '\n\n' + lead + '\n\n' +
+    eventDetailsText(data) + '\n' + rsvpTextLinks(data);
+  const html = wrap({
+    groupName: group,
+    title: subject,
+    preheader: lead,
+    bodyHtml:
+      eventTagHtml() +
+      heading('Reminder: ' + data.title) +
+      para(lead) +
+      eventDetailsHtml(data) +
+      rsvpButtons(data) +
+      '<p style="margin:12px 0 0;font-size:13px;color:#777;">' + escapeHtml(EVENT_TAG) + '</p>',
+  });
+  return { subject, text, html };
+}
+
+function eventCancel(data) {
+  const group = data.groupName || 'Poker Group';
+  const subject = 'Cancelled: ' + eventSubject(data);
+  const lines =
+    data.title + ' on ' + data.dateLabel + ' has been cancelled.\n' +
+    (data.reason ? 'Reason: ' + data.reason + '\n' : '') +
+    (data.cancelledBy ? 'Cancelled by ' + data.cancelledBy + '.\n' : '') +
+    '\n' + EVENT_TAG + '\n';
+  const html = wrap({
+    groupName: group,
+    title: subject,
+    preheader: data.title + ' on ' + data.dateLabel + ' has been cancelled',
+    bodyHtml: eventTagHtml() + heading('Cancelled: ' + data.title) + para(lines.trim()),
+  });
+  return { subject, text: lines, html };
+}
+
+function eventUpdate(data) {
+  const group = data.groupName || 'Poker Group';
+  const subject = 'Updated: ' + eventSubject(data) + ' — details changed';
+  const changes = (data.changes || []).map((c) => '• ' + c).join('\n');
+  const text =
+    data.title + ' has changed.\n' + EVENT_TAG + '\n\n' +
+    (changes ? 'What changed:\n' + changes + '\n\n' : '') +
+    'Now:\n' + eventDetailsText(data) + '\nPlease check your RSVP still works for you:\n' + rsvpTextLinks(data);
+  const html = wrap({
+    groupName: group,
+    title: subject,
+    preheader: data.title + ' has changed. Now ' + data.dateLabel + ', ' + data.timeLabel,
+    bodyHtml:
+      eventTagHtml() +
+      heading('Updated: ' + data.title) +
+      (changes ? para('What changed:\n' + changes) : '') +
+      eventDetailsHtml(data) +
+      para('Please check your RSVP still works for you.') +
+      rsvpButtons(data) +
+      '<p style="margin:12px 0 0;font-size:13px;color:#777;">' + escapeHtml(EVENT_TAG) + '</p>',
+  });
+  return { subject, text, html };
+}
+
 module.exports = {
+  eventInvite,
+  eventReminder,
+  eventCancel,
+  eventUpdate,
   escapeHtml,
   formatAnnouncementHtml,
   invite,

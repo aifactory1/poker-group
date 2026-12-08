@@ -16,6 +16,9 @@
       btn.textContent = on ? ('✓ ' + LABELS[c]) : LABELS[c];
     });
     if (guestField) guestField.hidden = choice !== 'yes';
+    // Special events only: reveal "Who's coming" once the player has answered.
+    var whosWrap = document.getElementById('event-whos-wrap');
+    if (whosWrap && choice) whosWrap.style.display = '';
     if (guests) {
       guests.disabled = choice !== 'yes';
       if (choice !== 'yes') guests.value = '1';

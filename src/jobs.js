@@ -9,6 +9,7 @@
  */
 
 const svc = require('./services');
+const events = require('./events');
 const { todayISO, nowTimeHHMM, weekdayUTC } = require('./dates');
 
 let timer = null;
@@ -46,6 +47,15 @@ async function tick(now = new Date()) {
     console.log('[jobs] pending message notifications', 'sent=' + pendingMessages.sent);
   } else if (pendingMessages && pendingMessages.failed) {
     console.log('[jobs] pending message notifications', 'failed=' + pendingMessages.failed);
+  }
+
+  // Special events (quarterly dinners and the like). Separate tables and flags; never throws.
+  const eventRun = await events.runEventJobs(now);
+  if (eventRun.reminders && eventRun.reminders.sent) {
+    console.log('[jobs] event reminders', 'sent=' + eventRun.reminders.sent);
+  }
+  if (eventRun.messages && eventRun.messages.sent) {
+    console.log('[jobs] event message notifications', 'sent=' + eventRun.messages.sent);
   }
 
   if (dow === Number(st.invite_weekday) && hhmm >= st.invite_time && !already('invite', iso, st.invite_time)) {

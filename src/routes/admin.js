@@ -3,6 +3,7 @@
 const express = require('express');
 const auth = require('../auth');
 const svc = require('../services');
+const events = require('../events');
 const { holidayOnDate } = require('../holidays');
 const {
   todayISO,
@@ -48,9 +49,14 @@ router.get('/', async (req, res) => {
   const settings = await svc.getSettings();
   const hosts = await svc.listHosts();
   const location = game ? svc.locationFrom(game, settings, hosts) : svc.locationFrom(null, settings, hosts);
+  const eventRows = [];
+  for (const event of await events.listUpcomingEvents()) {
+    eventRows.push({ event, tally: await events.tallyForEvent(event) });
+  }
   res.render('admin/dashboard', {
     title: 'Dashboard',
     nav: 'dashboard',
+    eventRows,
     game,
     tally,
     settings,

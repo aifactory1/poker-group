@@ -1,0 +1,46 @@
+<%- include('../partials/header') %>
+<section>
+  <div class="card" id="event-form-card">
+    <h2><%= mode === 'edit' ? 'Edit event' : 'New event' %></h2>
+    <form method="post" action="<%= mode === 'edit' ? '/events/' + event.id : '/events' %>" id="event-form">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+      <label class="field">Title
+        <input type="text" name="title" id="event-title" maxlength="100" required placeholder="Quarterly Dinner" value="<%= values.title %>" />
+      </label>
+      <div class="grid-2">
+        <label class="field">Date
+          <input type="date" name="event_date" id="event-date" required min="<%= values.minDate %>" value="<%= values.event_date %>" />
+        </label>
+        <label class="field">Start time (Arizona)
+          <input type="time" name="start_time" id="event-time" required value="<%= values.start_time %>" />
+        </label>
+      </div>
+      <label class="field">Location or address
+        <input type="text" name="location" id="event-location" maxlength="300" required placeholder="Restaurant name and address" value="<%= values.location %>" />
+      </label>
+      <label class="field">Notes <span class="hint">Optional. Shown in the invite and on the RSVP page.</span>
+        <textarea name="notes" id="event-notes" rows="3" maxlength="1000"><%= values.notes %></textarea>
+      </label>
+      <label class="field">RSVP by
+        <input type="date" name="rsvp_deadline" id="event-deadline" value="<%= values.rsvp_deadline %>" />
+        <span class="hint">Leave blank to use 7 days before the event. A reminder goes out about 2 days before the event, or the day before this date if that comes sooner.</span>
+      </label>
+      <% if (mode === 'new') { %>
+        <label style="display:flex;gap:.5rem;align-items:center;margin:.5rem 0 1rem;font-weight:600">
+          <input type="checkbox" name="send_invites" value="1" id="event-send-invites" checked />
+          Email the invite to all players now
+        </label>
+      <% } else if (hasInvites) { %>
+        <label style="display:flex;gap:.5rem;align-items:center;margin:.5rem 0 1rem;font-weight:600">
+          <input type="checkbox" name="notify_change" value="1" id="event-notify-change" />
+          <span>Notify players of the change<br /><span class="muted" style="font-weight:500">Only sent if the date, time or location changed.</span></span>
+        </label>
+      <% } %>
+      <div class="row-actions">
+        <button type="submit" class="btn btn-primary" id="event-save-btn"><%= mode === 'edit' ? 'Save changes' : 'Create event' %></button>
+        <a class="btn btn-secondary" href="<%= mode === 'edit' ? '/events/' + event.id : '/events' %>">Back</a>
+      </div>
+    </form>
+  </div>
+</section>
+<%- include('../partials/footer') %>

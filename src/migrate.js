@@ -45,6 +45,51 @@ const SCHEDULED_ANNOUNCEMENTS_SQL = `CREATE TABLE IF NOT EXISTS scheduled_announ
   created_at TEXT NOT NULL
 )`;
 
+// Special events (one-off get-togethers such as a quarterly dinner). These live in their own
+// tables so the weekly Monday game tables and jobs are never touched.
+const EVENTS_SQL = `CREATE TABLE IF NOT EXISTS events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  event_date TEXT NOT NULL,
+  start_time TEXT NOT NULL,
+  location TEXT NOT NULL DEFAULT '',
+  notes TEXT NOT NULL DEFAULT '',
+  rsvp_deadline TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'scheduled',
+  cancel_reason TEXT,
+  cancelled_at TEXT,
+  invited_at TEXT,
+  reminder_sent_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+)`;
+
+const EVENT_RSVPS_SQL = `CREATE TABLE IF NOT EXISTS event_rsvps (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  event_id INTEGER NOT NULL,
+  player_id INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  party_size INTEGER NOT NULL DEFAULT 1,
+  message TEXT,
+  message_visibility TEXT NOT NULL DEFAULT 'organizer',
+  message_notify_pending_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (event_id, player_id),
+  FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE,
+  FOREIGN KEY (player_id) REFERENCES players(id) ON DELETE CASCADE
+)`;
+
+const EVENT_INVITES_SQL = `CREATE TABLE IF NOT EXISTS event_invites (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  event_id INTEGER NOT NULL,
+  player_id INTEGER NOT NULL,
+  sent_at TEXT NOT NULL,
+  UNIQUE (event_id, player_id),
+  FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE,
+  FOREIGN KEY (player_id) REFERENCES players(id) ON DELETE CASCADE
+)`;
+
 const ALTERS = [
   { table: 'settings', column: 'default_venue', ddl: "TEXT NOT NULL DEFAULT ''" },
   { table: 'game_nights', column: 'venue', ddl: 'TEXT' },
@@ -119,6 +164,11 @@ async function applySchemaUpdates(db) {
       ? SCHEDULED_ANNOUNCEMENTS_SQL.replace(/INTEGER PRIMARY KEY AUTOINCREMENT/g, 'SERIAL PRIMARY KEY')
       : SCHEDULED_ANNOUNCEMENTS_SQL;
   await db.exec(scheduledSql);
+  for (const sql of [EVENTS_SQL, EVENT_RSVPS_SQL, EVENT_INVITES_SQL]) {
+    await db.exec(
+      db.dialect === 'postgres' ? sql.replace(/INTEGER PRIMARY KEY AUTOINCREMENT/g, 'SERIAL PRIMARY KEY') : sql
+    );
+  }
   for (const a of ALTERS) {
     await addColumnIfMissing(db, a.table, a.column, a.ddl);
   }

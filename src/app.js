@@ -10,6 +10,7 @@ const auth = require('./auth');
 const authRoutes = require('./routes/auth');
 const adminRoutes = require('./routes/admin');
 const rsvpRoutes = require('./routes/rsvp');
+const eventRoutes = require('./routes/events');
 
 function computeAssetVersion() {
   const files = ['styles.css', 'app.js'];
@@ -104,6 +105,7 @@ function createApp() {
 
   app.use(authRoutes);
   app.use(rsvpRoutes);
+  app.use('/events', eventRoutes);
   app.use(adminRoutes);
 
   app.use((req, res) => {

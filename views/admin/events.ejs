@@ -1,0 +1,30 @@
+<%- include('../partials/header') %>
+<section>
+  <div class="card" id="events">
+    <h2>Special events</h2>
+    <p class="muted">One-off get-togethers like a quarterly dinner. They have their own invites and RSVPs and never touch the Monday game.</p>
+    <div class="row-actions" style="margin-bottom:.75rem">
+      <a class="btn btn-primary" id="new-event-btn" href="/events/new">New event</a>
+    </div>
+    <% if (!rows.length) { %>
+      <p class="empty">No upcoming events.</p>
+    <% } else { %>
+      <% rows.forEach(function (r) { %>
+        <%- include('../partials/event-summary', { event: r.event, tally: r.tally, formatNiceDate: formatNiceDate, formatTime12: formatTime12 }) %>
+      <% }) %>
+    <% } %>
+    <% if (others.length) { %>
+      <h3>Past and cancelled</h3>
+      <ul style="list-style:none;padding:0;margin:0">
+        <% others.forEach(function (e) { %>
+          <li>
+            <a href="/events/<%= e.id %>"><%= e.title %></a>
+            <span class="muted"> — <%= formatNiceDate(e.event_date) %></span>
+            <% if (e.status === 'cancelled') { %> <span class="status-pill cancelled">Cancelled</span><% } %>
+          </li>
+        <% }) %>
+      </ul>
+    <% } %>
+  </div>
+</section>
+<%- include('../partials/footer') %>

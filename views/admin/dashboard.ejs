@@ -144,5 +144,19 @@
       <% } %>
     <% } %>
   </div>
+  <div class="card" id="special-events">
+    <h2>Special events</h2>
+    <% if (!eventRows.length) { %>
+      <p class="muted">Nothing planned. Use this for one-off get-togethers like a quarterly dinner.</p>
+    <% } else { %>
+      <% eventRows.forEach(function (r) { %>
+        <%- include('../partials/event-summary', { event: r.event, tally: r.tally, formatNiceDate: formatNiceDate, formatTime12: formatTime12 }) %>
+      <% }) %>
+    <% } %>
+    <div class="row-actions">
+      <a class="btn btn-secondary btn-sm" id="dash-new-event" href="/events/new">New event</a>
+      <a class="btn btn-quiet btn-sm" href="/events">All events</a>
+    </div>
+  </div>
 </section>
 <%- include('../partials/footer') %>

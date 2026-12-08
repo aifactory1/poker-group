@@ -3,6 +3,7 @@
 const express = require('express');
 const auth = require('../auth');
 const svc = require('../services');
+const events = require('../events');
 const { formatNiceDate, formatTime12 } = require('../dates');
 
 const router = express.Router();
@@ -116,6 +117,119 @@ router.get('/rsvp/:token/whos', loadRsvpContext, async (req, res) => {
     location: await svc.resolveLocation(req.game),
     venue: await svc.effectiveVenue(req.game),
   });
+});
+
+// ---- Special events (separate from the Monday game) ----
+
+async function loadEventContext(req, res, next) {
+  try {
+    const player = await svc.getPlayerByToken(req.params.token);
+    if (!player || !player.active) {
+      const err = new Error('This RSVP link is not valid.');
+      err.status = 404;
+      return next(err);
+    }
+    const event = await events.getEvent(req.params.eventId);
+    if (!event) {
+      const err = new Error('That event could not be found.');
+      err.status = 404;
+      return next(err);
+    }
+    req.player = player;
+    req.event = event;
+    next();
+  } catch (err) {
+    next(err);
+  }
+}
+
+function eventBase(req) {
+  return '/rsvp/' + req.params.token + '/event/' + req.event.id;
+}
+
+router.get('/rsvp/:token/event/:eventId', loadEventContext, async (req, res, next) => {
+  try {
+    const choice = String(req.query.choice || '').toLowerCase();
+    const open = req.event.status === 'scheduled' && !events.isPast(req.event);
+    if (['yes', 'no', 'maybe'].includes(choice) && open) {
+      await events.saveEventRsvp(req.player.id, req.event.id, { status: choice });
+      return res.redirect(eventBase(req) + '?saved=1');
+    }
+    const rsvp = await events.getEventRsvp(req.player.id, req.event.id);
+    res.render('event-rsvp', {
+      title: req.event.title,
+      layout: 'player',
+      player: req.player,
+      event: req.event,
+      open,
+      past: events.isPast(req.event),
+      rsvp,
+      token: req.params.token,
+      base: eventBase(req),
+      formatNiceDate,
+      formatTime12,
+      saved: req.query.saved === '1',
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/rsvp/:token/event/:eventId', loadEventContext, auth.requireCsrf, async (req, res, next) => {
+  try {
+    const existing = await events.getEventRsvp(req.player.id, req.event.id);
+    const status = req.body.choice || req.body.status;
+    const saved = await events.saveEventRsvp(req.player.id, req.event.id, {
+      status: status || (existing && existing.status),
+      party_size: req.body.party_size,
+      message: Object.prototype.hasOwnProperty.call(req.body, 'message') ? req.body.message : undefined,
+      message_visibility: req.body.message_visibility,
+    });
+    if (wantsJson(req)) {
+      return res.json({
+        ok: true,
+        rsvp: {
+          status: saved.status,
+          party_size: saved.party_size,
+          message: saved.message || '',
+          message_visibility: saved.message_visibility,
+        },
+      });
+    }
+    res.redirect(eventBase(req) + '?saved=1');
+  } catch (err) {
+    if (err.status === 400 || err.status === 404) {
+      if (wantsJson(req)) return res.status(err.status).json({ ok: false, error: err.message });
+      req.flash('error', err.message);
+      return res.redirect(eventBase(req));
+    }
+    next(err);
+  }
+});
+
+// Like the game's "Who's playing", but only once the player has answered themselves.
+router.get('/rsvp/:token/event/:eventId/whos', loadEventContext, async (req, res, next) => {
+  try {
+    const rsvp = await events.getEventRsvp(req.player.id, req.event.id);
+    if (!rsvp && req.event.status === 'scheduled') {
+      req.flash('info', "Answer first, then you can see who's coming.");
+      return res.redirect(eventBase(req));
+    }
+    const view = await events.publicEventWhos(req.event);
+    res.render('event-whos', {
+      title: "Who's coming",
+      layout: 'player',
+      player: req.player,
+      event: req.event,
+      view,
+      token: req.params.token,
+      base: eventBase(req),
+      formatNiceDate,
+      formatTime12,
+    });
+  } catch (err) {
+    next(err);
+  }
 });
 
 module.exports = router;

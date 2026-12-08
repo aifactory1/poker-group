@@ -1810,6 +1810,7 @@ module.exports = {
   cancelScheduledAnnouncement,
   runScheduledAnnouncementsJob,
   runPendingMessageNotifyJob,
+  organizerNotifyEmails,
   MESSAGE_NOTIFY_QUIET_MS,
   audienceLabel,
   sendInviteEmail,

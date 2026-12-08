@@ -1,0 +1,74 @@
+<%- include('partials/header') %>
+<section>
+  <div class="card">
+    <p class="muted" style="margin:0 0 .15rem;text-transform:uppercase;letter-spacing:.06em;font-size:.75rem;font-weight:700">Special event</p>
+    <h2><%= event.title %></h2>
+    <% if (typeof admin !== 'undefined' && admin) { %>
+      <p class="row-actions" style="margin:.25rem 0 .75rem"><a class="btn btn-secondary" href="/events/<%= event.id %>">Back to event</a></p>
+    <% } %>
+    <% if (player && player.name) { %>
+      <p class="muted" style="margin:.25rem 0 .6rem">Hi <%= player.name %>.</p>
+    <% } %>
+    <div id="rsvp-game-line">
+      <p id="rsvp-game-date" style="margin:.25rem 0"><strong>Date:</strong> <%= formatNiceDate(event.event_date) %></p>
+      <p id="rsvp-game-time" style="margin:.25rem 0"><strong>Time:</strong> <%= formatTime12(event.start_time) %></p>
+      <% if (event.location) { %>
+        <p id="rsvp-game-venue" style="margin:.25rem 0"><strong>Where:</strong> <%= event.location %></p>
+      <% } %>
+      <% if (event.notes) { %>
+        <p id="rsvp-event-notes" style="margin:.5rem 0 .25rem;white-space:pre-line"><%= event.notes %></p>
+      <% } %>
+      <% if (event.rsvp_deadline && event.status === 'scheduled') { %>
+        <p class="muted" style="margin:.4rem 0 0">Please RSVP by <%= formatNiceDate(event.rsvp_deadline) %>.</p>
+      <% } %>
+    </div>
+    <% if (event.status === 'cancelled') { %>
+      <p>
+        <span class="status-pill cancelled">Cancelled</span>
+        <% if (event.cancel_reason) { %><span> <%= event.cancel_reason %></span><% } %>
+      </p>
+    <% } else if (!open) { %>
+      <p class="muted">This event has already happened.</p>
+    <% } else { %>
+    <% var hasExtras = rsvp && ((rsvp.status === 'yes' && Number(rsvp.party_size) > 1) || (rsvp.message && String(rsvp.message).trim())); %>
+    <form method="post" action="<%= base %>" id="rsvp-form" data-js-rsvp="1">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+      <input type="hidden" name="status" id="rsvp-status" value="<%= rsvp ? rsvp.status : '' %>" />
+      <div class="rsvp-btns" role="group" aria-label="RSVP">
+        <button type="submit" class="btn btn-yes" name="choice" value="yes" data-rsvp="yes" aria-pressed="<%= rsvp && rsvp.status === 'yes' ? 'true' : 'false' %>"><%= rsvp && rsvp.status === 'yes' ? '✓ Yes' : 'Yes' %></button>
+        <button type="submit" class="btn btn-no" name="choice" value="no" data-rsvp="no" aria-pressed="<%= rsvp && rsvp.status === 'no' ? 'true' : 'false' %>"><%= rsvp && rsvp.status === 'no' ? '✓ No' : 'No' %></button>
+        <button type="submit" class="btn btn-maybe" name="choice" value="maybe" data-rsvp="maybe" aria-pressed="<%= rsvp && rsvp.status === 'maybe' ? 'true' : 'false' %>"><%= rsvp && rsvp.status === 'maybe' ? '✓ Maybe' : 'Maybe' %></button>
+      </div>
+      <p class="rsvp-saved<%= typeof saved !== 'undefined' && saved ? ' show' : '' %>" id="rsvp-saved" role="status" aria-live="polite"><%= typeof saved !== 'undefined' && saved ? 'Saved' : '' %></p>
+      <details class="rsvp-extras" id="rsvp-extras"<%= hasExtras ? ' open' : '' %>>
+        <summary>Add a guest or message</summary>
+        <div class="rsvp-extras-body">
+          <label class="field" id="guest-field"<%= !rsvp || rsvp.status !== 'yes' ? ' hidden' : '' %>>Party size
+            <input type="number" name="party_size" id="rsvp-guests" min="1" max="12" value="<%= rsvp && rsvp.party_size ? rsvp.party_size : 1 %>" />
+          </label>
+          <label class="field">Message
+            <textarea name="message" id="rsvp-message" rows="3"><%= rsvp && rsvp.message ? rsvp.message : '' %></textarea>
+          </label>
+          <label class="field">Who can see this message?
+            <select name="message_visibility" id="rsvp-visibility" aria-label="Message visibility">
+              <option value="organizer" <%= !rsvp || rsvp.message_visibility !== 'group' ? 'selected' : '' %>>Only the organizer</option>
+              <option value="group" <%= rsvp && rsvp.message_visibility === 'group' ? 'selected' : '' %>>Everyone in <%= groupName %></option>
+            </select>
+          </label>
+          <div class="row-actions" id="extras-save-wrap">
+            <button type="submit" class="btn btn-secondary btn-sm" id="extras-save">Save</button>
+          </div>
+        </div>
+      </details>
+      <%# Shown only after the player has answered, so nobody waits to see how others vote. %>
+      <div class="row-actions" id="event-whos-wrap" style="margin-top:1rem<%= rsvp ? '' : ';display:none' %>">
+        <a class="btn btn-secondary" id="event-whos-link" href="<%= base %>/whos">Who's coming</a>
+      </div>
+    </form>
+    <% } %>
+    <% if (event.status === 'cancelled' && rsvp) { %>
+      <div class="row-actions" style="margin-top:1rem"><a class="btn btn-secondary" href="<%= base %>/whos">Who was coming</a></div>
+    <% } %>
+  </div>
+</section>
+<%- include('partials/footer') %>

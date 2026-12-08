@@ -1,0 +1,58 @@
+<%- include('partials/header') %>
+<section>
+  <div class="card">
+    <p class="muted" style="margin:0 0 .15rem;text-transform:uppercase;letter-spacing:.06em;font-size:.75rem;font-weight:700">Special event</p>
+    <h2>Who's coming</h2>
+    <% if (typeof admin !== 'undefined' && admin) { %>
+      <p class="row-actions" style="margin:.25rem 0 .75rem"><a class="btn btn-secondary" href="/events/<%= event.id %>">Back to event</a></p>
+    <% } %>
+    <p class="muted">RSVPs and <strong>public</strong> messages only. Private messages to the organizer are never shown here.</p>
+    <p>
+      <strong><%= event.title %></strong><br />
+      <strong>Date:</strong> <%= formatNiceDate(event.event_date) %><br />
+      <strong>Time:</strong> <%= formatTime12(event.start_time) %><br />
+      <% if (event.location) { %><strong>Where:</strong> <%= event.location %><br /><% } %>
+      <% if (event.status === 'cancelled') { %>
+        <span class="status-pill cancelled">Cancelled</span>
+        <% if (event.cancel_reason) { %><span> <%= event.cancel_reason %></span><% } %>
+      <% } else { %>
+        Confirmed people: <strong><%= view.tally.yesPeople %></strong>
+        <% if (view.tally.maybe) { %> · Maybe: <strong><%= view.tally.maybe %></strong><% } %>
+      <% } %>
+    </p>
+    <div style="overflow-x:auto">
+      <table id="whos-table">
+        <thead>
+          <tr>
+            <th scope="col">Player</th>
+            <th class="col-center" scope="col">Status</th>
+            <th class="col-center" scope="col">Coming</th>
+            <th scope="col">Public message</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% view.rows.forEach(function (row) { %>
+            <tr>
+              <td><%= row.name %></td>
+              <td class="col-center"><span class="rsvp-cell-text is-<%= row.status %>"><%= row.status === 'unanswered' ? '—' : row.status %></span></td>
+              <td class="col-center"><%= row.coming != null ? row.coming : '—' %></td>
+              <td><%= row.publicMessage || '—' %></td>
+            </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </div>
+    <h3>Public messages</h3>
+    <% var any = false; %>
+    <% view.rows.forEach(function (row) { %>
+      <% if (row.publicMessage) { any = true; %>
+        <div class="list-public-msg"><strong><%= row.name %>:</strong> <%= row.publicMessage %></div>
+      <% } %>
+    <% }) %>
+    <% if (!any) { %><p class="empty">No public messages yet.</p><% } %>
+    <div class="row-actions" style="margin-top:1rem">
+      <a class="btn btn-primary" href="<%= base %>">Back to your RSVP</a>
+    </div>
+  </div>
+</section>
+<%- include('partials/footer') %>

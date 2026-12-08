@@ -14,6 +14,7 @@ Invitation, reminder, game-day summary, auto-cancel, and announcement jobs run o
 - “Who’s playing” view shows public messages only
 - Dashboard tallies for the next scheduled game. Guests count toward the minimum; Maybe does not
 - Settings: group name (Poker Group), Friday 10:00 invites, Sunday 10:00 reminders to non-responders, auto-cancel on by default at 4:00 PM game day, minimum 5
+- Special events (Events tab): one-off get-togethers such as a quarterly dinner, with their own tables, invite, Yes/No/Maybe RSVP page, roster, automatic reminder (about 2 days before, or the day before the RSVP-by date if sooner), cancellation and change-notice emails. They never touch the Monday game or its jobs
 - Announcements: choose coming / not coming / everyone, see a recipient count and preview, “send” is log-only
 
 ## How to run locally

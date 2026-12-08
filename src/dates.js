@@ -77,6 +77,13 @@ function formatShortDate(iso) {
   });
 }
 
+/** "Thu Jan 15" (no comma), used in special-event subjects. */
+function formatEventDay(iso) {
+  return parseISODate(iso)
+    .toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' })
+    .replace(',', '');
+}
+
 function formatTime12(hhmm) {
   if (!hhmm) return '';
   const parts = String(hhmm).split(':').map(Number);
@@ -159,6 +166,7 @@ module.exports = {
   upcomingMondayOnOrAfter,
   formatNiceDate,
   formatShortDate,
+  formatEventDay,
   formatTime12,
   weekdayName,
   phoenixDateTime,

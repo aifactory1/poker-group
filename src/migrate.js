@@ -108,6 +108,12 @@ const ALTERS = [
   { table: 'game_nights', column: 'theme_title', ddl: 'TEXT' },
   // 'event' (default, e.g. a dinner) or 'poker' (an extra poker night on a non-Monday).
   { table: 'events', column: 'event_type', ddl: "TEXT NOT NULL DEFAULT 'event'" },
+  // Scheduled invite ("set it and forget it"): Phoenix wall time "YYYY-MM-DDTHH:MM" the invite
+  // should go out. NULL = not scheduled. invite_batch_sent_at is set once the invite has gone
+  // out to the invite list (scheduled send, Send now, or the create form's "Now"). Existing
+  // events keep NULL in both, so nothing is auto-scheduled for them.
+  { table: 'events', column: 'invite_send_at', ddl: 'TEXT' },
+  { table: 'events', column: 'invite_batch_sent_at', ddl: 'TEXT' },
   { table: 'game_nights', column: 'theme_note', ddl: 'TEXT' },
   { table: 'rsvps', column: 'set_by_name', ddl: 'TEXT' },
   { table: 'rsvps', column: 'set_by_kind', ddl: 'TEXT' },

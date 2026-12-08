@@ -102,7 +102,7 @@
           <p class="muted" style="margin:.4rem 0 0">Holiday: <%= selectedHoliday.label %></p>
         <% } %>
         <% selectedEvents.forEach(function (e) { %>
-          <p style="margin:.4rem 0 0"><% if (e.event_type === 'poker') { %><span class="cal-spade" aria-hidden="true">♠</span> Extra poker night<% } else { %><span class="cal-ev-dot" aria-hidden="true"></span> Special event<% } %>: <a href="/events/<%= e.id %>"><%= e.title %></a>, <%= formatTime12(e.start_time) %></p>
+          <p style="margin:.4rem 0 0"><% if (e.event_type === 'poker') { %><span class="cal-spade" aria-hidden="true">♠</span> Extra poker night<% } else { %><span class="cal-ev-dot" aria-hidden="true"></span> Special event<% } %>: <a href="/events/<%= e.id %>"><%= e.title %></a>, <%= formatTime12(e.start_time) %><% if (e.invite_send_at && !e.invite_batch_sent_at) { %> <span class="muted">· invite scheduled</span><% } %></p>
         <% }) %>
         <% if (!selectedIsMonday) { %>
           <div id="cal-add-event">
@@ -188,7 +188,7 @@
     <% var agenda = []; %>
     <% days.forEach(function (c) { if (c.pad || c.isPast) return;
          if (c.game && c.game.theme_title) agenda.push({ iso: c.iso, kind: 'theme', label: c.game.theme_title, note: c.game.theme_note, status: c.game.status });
-         c.events.forEach(function (e) { agenda.push({ iso: c.iso, kind: 'event', label: e.title, href: '/events/' + e.id, time: e.start_time, poker: e.event_type === 'poker' }); });
+         c.events.forEach(function (e) { agenda.push({ iso: c.iso, kind: 'event', label: e.title, href: '/events/' + e.id, time: e.start_time, poker: e.event_type === 'poker', inviteScheduled: !!(e.invite_send_at && !e.invite_batch_sent_at) }); });
        }); %>
     <% if (agenda.length) { %>
       <h3>This month</h3>
@@ -202,7 +202,7 @@
             <% } else { %>
               <% if (a.poker) { %><span class="cal-spade" aria-hidden="true">♠</span><% } else { %><span class="cal-ev-dot" aria-hidden="true"></span><% } %>
               <span><a href="<%= a.href %>"><strong><%= a.label %></strong></a>
-                <span class="muted">· <%= formatNiceDate(a.iso) %>, <%= formatTime12(a.time) %></span></span>
+                <span class="muted">· <%= formatNiceDate(a.iso) %>, <%= formatTime12(a.time) %><% if (a.inviteScheduled) { %> · invite scheduled<% } %></span></span>
             <% } %>
           </li>
         <% }) %>

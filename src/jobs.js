@@ -54,6 +54,9 @@ async function tick(now = new Date()) {
   if (eventRun.reminders && eventRun.reminders.sent) {
     console.log('[jobs] event reminders', 'sent=' + eventRun.reminders.sent);
   }
+  if (eventRun.invites && eventRun.invites.sent) {
+    console.log('[jobs] scheduled event invites', 'sent=' + eventRun.invites.sent);
+  }
   if (eventRun.messages && eventRun.messages.sent) {
     console.log('[jobs] event message notifications', 'sent=' + eventRun.messages.sent);
   }

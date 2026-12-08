@@ -544,6 +544,70 @@
     }
   })();
 
+  // Special events: "Send invite" choice (On a date / Now). Defaults to 7 days before the
+  // event at 10:00 AM; if that has passed, defaults to Now with a short hint.
+  (function () {
+    var box = document.getElementById('invite-send-picker');
+    var eventDate = document.getElementById('event-date');
+    if (!box || !eventDate) return;
+    var when = document.getElementById('invite-send-when');
+    var sendDate = document.getElementById('invite-send-date');
+    var sendTime = document.getElementById('invite-send-time');
+    var hint = document.getElementById('invite-send-hint');
+    var days = Number(box.getAttribute('data-default-days') || 7);
+    var defaultTime = box.getAttribute('data-default-time') || '10:00';
+    var radios = function () {
+      return Array.prototype.slice.call(box.querySelectorAll('input[name="invite_send"]'));
+    };
+    var chosen = function () {
+      var r = radios().filter(function (x) { return x.checked; })[0];
+      return r ? r.value : '';
+    };
+    var phoenixNow = function () {
+      // Arizona is UTC-7 all year.
+      var d = new Date(Date.now() - 7 * 3600 * 1000);
+      return d.toISOString().slice(0, 16);
+    };
+    var addDays = function (iso, n) {
+      var d = new Date(iso + 'T12:00:00Z');
+      d.setUTCDate(d.getUTCDate() + n);
+      return d.toISOString().slice(0, 10);
+    };
+    var touched = !!sendDate.value; // a saved or re-displayed send date is kept as is
+    var autoSwitched = false;
+    var refresh = function () {
+      var ev = eventDate.value;
+      var valid = /^\d{4}-\d{2}-\d{2}$/.test(ev || '');
+      if (valid && !touched) {
+        sendDate.value = addDays(ev, -days);
+        if (!sendTime.value) sendTime.value = defaultTime;
+      }
+      var def = valid ? addDays(ev, -days) + 'T' + (sendTime.value || defaultTime) : '';
+      var defPast = !!def && def <= phoenixNow();
+      if (defPast && chosen() === 'scheduled' && !touched) {
+        radios().forEach(function (r) { r.checked = r.value === 'now'; });
+        autoSwitched = true;
+      } else if (!defPast && autoSwitched && chosen() === 'now') {
+        radios().forEach(function (r) { r.checked = r.value === 'scheduled'; });
+        autoSwitched = false;
+      }
+      when.hidden = chosen() !== 'scheduled';
+      if (hint) {
+        hint.textContent = defPast && chosen() === 'now'
+          ? 'This event is less than ' + days + ' days away, so the invite is set to go out now.'
+          : (chosen() === 'scheduled' ? 'The invite goes out on its own at this date and time to whoever is on the invite list then.' : '');
+      }
+    };
+    sendDate.addEventListener('input', function () { touched = true; autoSwitched = false; });
+    sendTime.addEventListener('input', function () { autoSwitched = false; });
+    eventDate.addEventListener('change', refresh);
+    eventDate.addEventListener('input', refresh);
+    radios().forEach(function (r) {
+      r.addEventListener('change', function () { autoSwitched = false; refresh(); });
+    });
+    refresh();
+  })();
+
   // Special events: invitee checklist on the create/edit form.
   var inviteePicker = document.getElementById('invitee-picker');
   if (inviteePicker) {

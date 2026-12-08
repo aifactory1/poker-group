@@ -20,11 +20,15 @@ const {
   formatEventDay,
   formatTime12,
   phoenixDateTime,
+  phoenixNowLocal,
+  formatShortDate,
 } = require('./dates');
 
 const REMINDER_TIME = '10:00'; // Phoenix wall time on the reminder day
 const REMINDER_DAYS_BEFORE_EVENT = 2;
-const DEFAULT_DEADLINE_DAYS_BEFORE = 7;
+const DEFAULT_DEADLINE_DAYS_BEFORE = 2;
+const DEFAULT_INVITE_DAYS_BEFORE = 7;
+const DEFAULT_INVITE_TIME = '10:00';
 const POKER_DEFAULT_TITLE = 'Poker Night';
 const POKER_DEFAULT_START = '19:30';
 
@@ -49,6 +53,64 @@ function isIsoDate(v) {
 
 function isHHMM(v) {
   return /^([01]\d|2[0-3]):[0-5]\d$/.test(String(v || ''));
+}
+
+function phoenixLocal(now = new Date()) {
+  return phoenixNowLocal(now).slice(0, 16);
+}
+
+/** "Fri Jan 1, 10:00 AM" for a Phoenix local "YYYY-MM-DDTHH:MM". */
+function localLabel(local) {
+  if (!local) return '';
+  return formatEventDay(local.slice(0, 10)) + ', ' + formatTime12(local.slice(11, 16));
+}
+
+/** "Fri Jan 1" for a Phoenix local datetime. */
+function localDayLabel(local) {
+  return local ? formatEventDay(local.slice(0, 10)) : '';
+}
+
+/** 'YYYY-MM-DDTHH:MM' in Phoenix, from a stored UTC ISO timestamp. */
+function instantToLocal(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return phoenixNowLocal(d).slice(0, 16);
+}
+
+/**
+ * What the admin pages say about the invite:
+ *   scheduled: "Invite scheduled for Fri Jan 1, 10:00 AM"
+ *   sent:      "Invites emailed Fri Jan 1"
+ *   unsent:    "No invites emailed yet." (existing events left for the organizer to send)
+ */
+function inviteStatusText(event) {
+  if (!event) return '';
+  if (inviteScheduled(event)) return 'Invite scheduled for ' + localLabel(event.invite_send_at);
+  const sentAt = event.invite_batch_sent_at || event.invited_at;
+  if (sentAt) return 'Invites emailed ' + dayLabelOfInstant(sentAt);
+  return 'No invites emailed yet.';
+}
+
+function dayLabelOfInstant(iso) {
+  if (!iso) return '';
+  return formatEventDay(todayISO(new Date(iso)));
+}
+
+/** Default invite send: 7 days before the event at 10:00 AM. */
+function defaultInviteSendLocal(eventDate) {
+  return addDaysISO(eventDate, -DEFAULT_INVITE_DAYS_BEFORE) + 'T' + DEFAULT_INVITE_TIME;
+}
+
+function inviteScheduled(event) {
+  return !!(event && event.invite_send_at && !event.invite_batch_sent_at);
+}
+
+/** "scheduled" | "sent" | "unsent", for the admin pages. */
+function inviteState(event, invitedCount) {
+  if (inviteScheduled(event)) return 'scheduled';
+  if ((event && (event.invite_batch_sent_at || event.invited_at)) || invitedCount) return 'sent';
+  return 'unsent';
 }
 
 function hasEmail(player) {
@@ -162,16 +224,58 @@ function cleanInput(input, { existing, now }) {
   if ((!existing || existing.rsvp_deadline !== deadline) && deadline < today) {
     throw httpError('The RSVP-by date is already in the past.');
   }
-  return { title, event_date: date, start_time: time, location, notes, rsvp_deadline: deadline, event_type: eventType };
+
+  // Send invite: "scheduled" (on a date), "now", or "none" (leave it unsent and unscheduled).
+  // When the form didn't say (older callers, or editing an event whose invite already went out),
+  // keep what the event has.
+  let choice = String((input && input.invite_send) || '').trim().toLowerCase();
+  if (!choice && input && (input.send_invites === '1' || input.send_invites === 'on' || input.send_invites === true)) choice = 'now';
+  if (!['scheduled', 'now', 'none'].includes(choice)) choice = '';
+  // The form always posts invite_send_present. On the New form there is no "don't send yet"
+  // option, so a missing choice means "On a date" (the default).
+  if (!choice && !existing && input && input.invite_send_present) choice = 'scheduled';
+  // An event whose invite already went out (including events from before scheduled sends existed)
+  // keeps its invite settings; the form doesn't offer the choice for it.
+  const alreadySent = !!(existing && (existing.invite_batch_sent_at || (existing.invited_at && !existing.invite_send_at)));
+  let sendAt = existing ? existing.invite_send_at || null : null;
+  if (alreadySent) {
+    choice = '';
+  } else if (choice === 'scheduled') {
+    let sd = String((input && input.invite_send_date) || '').trim();
+    let stime = String((input && input.invite_send_time) || '').trim();
+    if (!sd) sd = addDaysISO(date, -DEFAULT_INVITE_DAYS_BEFORE);
+    if (!stime) stime = DEFAULT_INVITE_TIME;
+    if (!isIsoDate(sd)) throw httpError('Pick a date to send the invite.');
+    if (!isHHMM(stime)) throw httpError('Pick a time to send the invite.');
+    sendAt = sd + 'T' + stime;
+  } else if (choice === 'now' || choice === 'none') {
+    sendAt = null;
+  }
+  if (sendAt && !alreadySent) {
+    // The chosen send date is kept when the event date moves; it is re-checked here.
+    if (sendAt <= phoenixLocal(now)) {
+      throw httpError('The invite send time (' + localLabel(sendAt) + ') has already passed. Pick a later time, or choose "Now".');
+    }
+    if (sendAt.slice(0, 10) >= deadline) {
+      throw httpError(
+        'The invite has to go out before the RSVP-by date (' + formatShortDate(deadline) + '). ' +
+        'Pick an earlier invite date, or move the RSVP-by date later.'
+      );
+    }
+  }
+  return {
+    title, event_date: date, start_time: time, location, notes, rsvp_deadline: deadline, event_type: eventType,
+    invite_send: choice, invite_send_at: sendAt,
+  };
 }
 
 async function createEvent(input, { sendInvites = false, inviteeIds, now = new Date() } = {}) {
   const v = cleanInput(input, { existing: null, now });
   const ts = nowIso();
   const res = await getDb().run(
-    `INSERT INTO events (title, event_date, start_time, location, notes, rsvp_deadline, event_type, status, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 'scheduled', ?, ?)`,
-    [v.title, v.event_date, v.start_time, v.location, v.notes, v.rsvp_deadline, v.event_type, ts, ts]
+    `INSERT INTO events (title, event_date, start_time, location, notes, rsvp_deadline, event_type, invite_send_at, status, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'scheduled', ?, ?)`,
+    [v.title, v.event_date, v.start_time, v.location, v.notes, v.rsvp_deadline, v.event_type, v.invite_send_at, ts, ts]
   );
   const event = await getEvent(res.lastInsertRowid);
   await notify.log('event_created', { eventId: event.id, title: event.title, event_date: event.event_date });
@@ -179,7 +283,7 @@ async function createEvent(input, { sendInvites = false, inviteeIds, now = new D
     await replaceInvitees(event.id, normalizeIds(inviteeIds));
   }
   let invites = null;
-  if (sendInvites) invites = await sendEventInvites(event.id, { now });
+  if (sendInvites || v.invite_send === 'now') invites = await sendInvitesNow(event.id, { now });
   return { event: await getEvent(event.id), invites };
 }
 
@@ -308,20 +412,25 @@ async function updateEvent(id, input, { notifyChange = false, inviteeIds, now = 
   if (isPast(before, now)) throw httpError('This event has already happened.');
   const v = cleanInput(input, { existing: before, now });
   await getDb().run(
-    `UPDATE events SET title = ?, event_date = ?, start_time = ?, location = ?, notes = ?, rsvp_deadline = ?, event_type = ?, updated_at = ?
+    `UPDATE events SET title = ?, event_date = ?, start_time = ?, location = ?, notes = ?, rsvp_deadline = ?, event_type = ?, invite_send_at = ?, updated_at = ?
      WHERE id = ?`,
-    [v.title, v.event_date, v.start_time, v.location, v.notes, v.rsvp_deadline, v.event_type, nowIso(), before.id]
+    [v.title, v.event_date, v.start_time, v.location, v.notes, v.rsvp_deadline, v.event_type, v.invite_send_at, nowIso(), before.id]
   );
   if (inviteeIds !== undefined && inviteeIds !== null) {
     await replaceInvitees(before.id, normalizeIds(inviteeIds));
   }
-  const event = await getEvent(before.id);
+  let event = await getEvent(before.id);
+  let sentNow = null;
+  if (v.invite_send === 'now' && !before.invite_batch_sent_at) {
+    sentNow = await sendInvitesNow(event.id, { now });
+    event = await getEvent(before.id);
+  }
   const changes = describeChanges(before, event);
   let notified = null;
   if (notifyChange && changes.length && await hasInvites(event.id)) {
     notified = await sendEventUpdate(event, changes);
   }
-  return { event, changes, notified };
+  return { event, changes, notified, sentNow };
 }
 
 // ---------- email ----------
@@ -375,6 +484,21 @@ async function sendEventInvites(eventId, { now = new Date() } = {}) {
   const delivery = notify.deliveryCounts(records);
   await notify.log('event_invite_job', { eventId: event.id, title: event.title, count: todo.length, ...delivery });
   return { count: todo.length, delivery, records };
+}
+
+/** Record that the invite has gone out to the list, so a pending scheduled send is finished. */
+async function markInviteBatchSent(eventId, now = new Date()) {
+  await getDb().run(
+    'UPDATE events SET invite_batch_sent_at = ? WHERE id = ? AND invite_batch_sent_at IS NULL',
+    [now.toISOString(), eventId]
+  );
+}
+
+/** "Send now" from the event page: email the invite list and finish any scheduled send. */
+async function sendInvitesNow(eventId, { now = new Date() } = {}) {
+  const result = await sendEventInvites(eventId, { now });
+  await markInviteBatchSent(eventId, now);
+  return result;
 }
 
 async function countUninvited(eventId) {
@@ -684,6 +808,63 @@ async function lastInviteAt(eventId) {
   return row && row.last ? new Date(row.last) : null;
 }
 
+// ---------- scheduled invite ----------
+
+/**
+ * Send invites whose scheduled time has arrived. Each event is claimed first with a conditional
+ * UPDATE on invite_batch_sent_at, so it can only be sent once even if two passes overlap.
+ * Recipients are the invite list as it is at that moment. Players who were already emailed
+ * (for example with "Send invite early") are skipped.
+ */
+async function runScheduledEventInviteJob(now = new Date()) {
+  const due = await getDb().all(
+    `SELECT * FROM events
+     WHERE status = 'scheduled' AND invite_send_at IS NOT NULL AND invite_batch_sent_at IS NULL
+       AND invite_send_at <= ? AND event_date >= ?
+     ORDER BY invite_send_at ASC, id ASC`,
+    [phoenixLocal(now), todayISO(now)]
+  );
+  const results = [];
+  for (const event of due || []) {
+    if (now.getTime() >= eventStart(event).getTime()) continue;
+    const claimed = await getDb().run(
+      `UPDATE events SET invite_batch_sent_at = ?
+       WHERE id = ? AND invite_batch_sent_at IS NULL AND status = 'scheduled'`,
+      [now.toISOString(), event.id]
+    );
+    if (!Number(claimed.changes)) continue;
+    try {
+      const fresh = await getEvent(event.id);
+      if (!fresh || fresh.status !== 'scheduled') continue; // cancelled in the meantime
+      const players = await inviteeList(event);
+      const already = await emailedIds(event.id);
+      const todo = players.filter((p) => !already.has(Number(p.id)));
+      const st = await svc.getSettings();
+      const records = [];
+      for (const p of todo) records.push(await sendEventInviteEmail(p, event, st, now));
+      const failed = records.filter((r) => !recordOk(r)).length;
+      if (failed) throw new Error(failed + ' scheduled invite email(s) failed');
+      if (todo.length && !event.invited_at) {
+        await getDb().run('UPDATE events SET invited_at = ? WHERE id = ? AND invited_at IS NULL', [now.toISOString(), event.id]);
+      }
+      const delivery = notify.deliveryCounts(records);
+      await notify.log('event_invite_scheduled_job', {
+        eventId: event.id, title: event.title, scheduledFor: event.invite_send_at, count: todo.length, ...delivery,
+      });
+      results.push({ eventId: event.id, count: todo.length, delivery });
+    } catch (err) {
+      // Release the claim so the next minute tries again (already-emailed players are skipped).
+      await getDb().run(
+        'UPDATE events SET invite_batch_sent_at = NULL WHERE id = ? AND invite_batch_sent_at = ?',
+        [event.id, now.toISOString()]
+      );
+      console.error('[jobs] scheduled event invite failed', event.id, err);
+      results.push({ eventId: event.id, count: 0, error: err && err.message ? err.message : String(err) });
+    }
+  }
+  return { ok: true, sent: results.filter((r) => r.count > 0).length, results };
+}
+
 async function runEventReminderJob(now = new Date()) {
   const events = await getDb().all(
     `SELECT * FROM events WHERE status = 'scheduled' AND reminder_sent_at IS NULL AND event_date >= ?
@@ -694,6 +875,7 @@ async function runEventReminderJob(now = new Date()) {
   for (const event of events || []) {
     if (now.getTime() < reminderAt(event).getTime()) continue;
     if (now.getTime() >= eventStart(event).getTime()) continue;
+    if (inviteScheduled(event)) continue; // the invite itself is still scheduled; never remind before it
     const lastInvite = await lastInviteAt(event.id);
     if (!lastInvite) continue; // nobody invited yet; check again next minute
     const claimed = await getDb().run(
@@ -740,7 +922,12 @@ async function runEventReminderJob(now = new Date()) {
 
 /** Called from the every-minute scheduler. Never throws, so it cannot disturb the Monday game jobs. */
 async function runEventJobs(now = new Date()) {
-  const out = { reminders: null, messages: null };
+  const out = { reminders: null, messages: null, invites: null };
+  try {
+    out.invites = await runScheduledEventInviteJob(now);
+  } catch (err) {
+    console.error('[jobs] scheduled event invite failed', err);
+  }
   try {
     out.reminders = await runEventReminderJob(now);
   } catch (err) {
@@ -767,6 +954,17 @@ module.exports = {
   updateEvent,
   cancelEvent,
   sendEventInvites,
+  sendInvitesNow,
+  markInviteBatchSent,
+  runScheduledEventInviteJob,
+  inviteScheduled,
+  inviteState,
+  defaultInviteSendLocal,
+  localLabel,
+  localDayLabel,
+  instantToLocal,
+  inviteStatusText,
+  dayLabelOfInstant,
   countUninvited,
   resendEventInvite,
   sendEventUpdate,

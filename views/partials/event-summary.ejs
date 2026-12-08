@@ -1,9 +1,17 @@
+<% var inviteScheduleLabel = function (local) {
+  var d = new Date(local.slice(0, 10) + 'T12:00:00Z');
+  var day = d.toLocaleDateString('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric' }).replace(',', '');
+  var parts = local.slice(11, 16).split(':').map(Number);
+  var h = parts[0] % 12; if (h === 0) h = 12;
+  return day + ', ' + h + ':' + String(parts[1]).padStart(2, '0') + ' ' + (parts[0] >= 12 ? 'PM' : 'AM');
+}; %>
 <div class="event-summary" style="margin:.6rem 0;padding:.75rem .9rem;border:1px solid #e0d7c4;border-radius:12px;background:#fffdf8">
   <div style="display:flex;flex-wrap:wrap;justify-content:space-between;gap:.5rem;align-items:baseline">
     <strong><% if (event.event_type === 'poker') { %><span class="cal-spade" title="Extra poker night" aria-label="Extra poker night">♠</span> <% } %><a href="/events/<%= event.id %>"><%= event.title %></a></strong>
     <span class="muted"><%= formatNiceDate(event.event_date) %> · <%= formatTime12(event.start_time) %></span>
   </div>
   <% if (event.location) { %><div class="muted" style="margin-top:.15rem"><%= event.location %></div><% } %>
+  <% if (event.status === 'scheduled' && event.invite_send_at && !event.invite_batch_sent_at) { %><div class="muted invite-scheduled-note" style="margin-top:.15rem">Invite scheduled for <%= inviteScheduleLabel(event.invite_send_at) %></div><% } %>
   <div style="margin-top:.45rem">
     <span class="rsvp-cell-text is-yes"><%= tally.yesPeople %> yes</span> ·
     <span class="rsvp-cell-text is-maybe"><%= tally.maybe %> maybe</span> ·

@@ -46,6 +46,9 @@ function formDefaults() {
     location: '',
     notes: '',
     rsvp_deadline: '',
+    invite_send: '',
+    invite_send_date: '',
+    invite_send_time: '10:00',
     minDate: today,
   };
 }
@@ -102,13 +105,45 @@ function newFormValues(query) {
   return values;
 }
 
+/** The "Send invite" choice shown on the form. */
+function inviteSendForm(event, values, now = new Date()) {
+  const today = todayISO(now);
+  const allowNone = !!event; // on edit, an existing unsent event can be left as it is
+  let mode = values.invite_send || '';
+  let date = values.invite_send_date || '';
+  let time = values.invite_send_time || '';
+  if (event && !mode) {
+    if (event.invite_send_at && !event.invite_batch_sent_at) {
+      mode = 'scheduled';
+      date = event.invite_send_at.slice(0, 10);
+      time = event.invite_send_at.slice(11, 16);
+    } else {
+      mode = 'none';
+    }
+  }
+  if (!mode) mode = 'scheduled';
+  if (!time) time = '10:00';
+  const sentAt = event && (event.invite_batch_sent_at || event.invited_at);
+  return {
+    mode,
+    date,
+    time,
+    allowNone,
+    sent: !!(event && (event.invite_batch_sent_at || (event.invited_at && !event.invite_send_at))),
+    sentLabel: sentAt ? events.dayLabelOfInstant(sentAt) : '',
+    today,
+  };
+}
+
 router.get('/new', async (req, res) => {
+  const values = newFormValues(req.query);
   res.render('admin/event-form', {
     title: 'New event',
     nav: 'events',
     mode: 'new',
     event: null,
-    values: newFormValues(req.query),
+    values,
+    inviteSend: inviteSendForm(null, values),
     isMonday: isMondayISO(req.query.event_date),
     pokerDefaults: { title: events.POKER_DEFAULT_TITLE, start: events.POKER_DEFAULT_START },
     hasInvites: false,
@@ -119,7 +154,8 @@ router.get('/new', async (req, res) => {
 
 function pick(src) {
   const out = {};
-  for (const k of ['title', 'event_date', 'start_time', 'event_type', 'location', 'notes', 'rsvp_deadline', 'invitees_present']) {
+  for (const k of ['title', 'event_date', 'start_time', 'event_type', 'location', 'notes', 'rsvp_deadline', 'invitees_present',
+    'invite_send', 'invite_send_date', 'invite_send_time']) {
     if (src && src[k] != null) out[k] = String(src[k]);
   }
   if (src && src.invitee_ids != null) out.invitee_ids = [].concat(src.invitee_ids).map(String);
@@ -139,7 +175,9 @@ router.post('/', async (req, res) => {
       'ok',
       invites
         ? withDelivery('Event created. Invites sent to ' + invites.count + ' player' + (invites.count === 1 ? '' : 's') + '.', invites.delivery)
-        : 'Event created. No invites sent yet.'
+        : event.invite_send_at
+          ? 'Event created. The invite is scheduled for ' + events.localLabel(event.invite_send_at) + '.'
+          : 'Event created. No invites sent yet.'
     );
     return res.redirect('/events/' + event.id);
   } catch (err) {
@@ -164,6 +202,8 @@ router.get('/:id', loadEvent, async (req, res) => {
     addable,
     reminderDate: events.reminderDate(event),
     past: events.isPast(event),
+    inviteState: events.inviteState(event, invitedCount),
+    inviteStatusText: events.inviteStatusText(event),
     formatNiceDate,
     formatTime12,
   });
@@ -181,6 +221,8 @@ router.get('/:id/edit', loadEvent, async (req, res) => {
     mode: 'edit',
     event,
     values: { ...formDefaults(), ...event, ...pick(req.query) },
+    inviteSend: inviteSendForm(event, pick(req.query)),
+    inviteSentAlready: await events.hasInvites(event.id),
     isMonday: isMondayISO(event.event_date),
     pokerDefaults: { title: events.POKER_DEFAULT_TITLE, start: events.POKER_DEFAULT_START },
     hasInvites: await events.hasInvites(event.id),
@@ -196,6 +238,11 @@ router.post('/:id', loadEvent, async (req, res) => {
       inviteeIds: inviteeIdsFrom(req.body),
     });
     let msg = 'Event saved.';
+    if (result.sentNow) {
+      msg = withDelivery('Event saved. Invites sent to ' + result.sentNow.count + ' player' + (result.sentNow.count === 1 ? '' : 's') + '.', result.sentNow.delivery);
+    } else if (events.inviteScheduled(result.event)) {
+      msg = 'Event saved. The invite is scheduled for ' + events.localLabel(result.event.invite_send_at) + '.';
+    }
     if (result.notified) {
       msg = withDelivery('Event saved. Change notice sent to ' + result.notified.count + ' player' + (result.notified.count === 1 ? '' : 's') + '.', result.notified.delivery);
     }
@@ -210,7 +257,7 @@ router.post('/:id', loadEvent, async (req, res) => {
 
 router.post('/:id/send-invites', loadEvent, async (req, res) => {
   try {
-    const result = await events.sendEventInvites(req.event.id);
+    const result = await events.sendInvitesNow(req.event.id);
     req.flash(
       'ok',
       result.count

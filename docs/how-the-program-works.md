@@ -175,10 +175,11 @@ skipped, since it would just repeat the invite.
 
 ## 8. Special events in more detail
 
-- **Create:** title, date, start time, venue, optional notes, RSVP-by date (defaults to 7
+- **Create:** title, date, start time, venue, optional notes, RSVP-by date (defaults to 2
   days before), and a **Who to invite** checklist of active players with an email, all
-  checked by default, with Select all / Select none. The organizer chooses whether to email
-  the invite right away.
+  checked by default, with Select all / Select none. A **Send invite** choice says when the
+  invite goes out: **On a date** (the default: 7 days before the event at 10:00 AM Arizona,
+  editable) or **Now**. If that default date has already passed, it defaults to Now.
 - **Invite list:** invites, reminders, change notices and cancellation emails only go to
   players on the list. For example, if Dave is out of town, the organizer unchecks Dave and
   he gets nothing about that event.
@@ -191,6 +192,26 @@ skipped, since it would just repeat the invite.
 - **Cancel:** sends a cancellation email to invitees who were emailed, and closes RSVPs.
 - **Player page:** uses the same Yes / No / Maybe design as the game. A player who isn't on
   the invite list sees that they aren't invited and can't answer.
+
+### Scheduled invites ("set it and forget it")
+
+- The chosen send time is stored in `events.invite_send_at` (Phoenix time, `YYYY-MM-DDTHH:MM`).
+  `events.invite_batch_sent_at` is set once the invite has gone out to the list.
+- The every-minute scheduler calls `runScheduledEventInviteJob`. When the send time arrives it
+  claims the event with a conditional update on `invite_batch_sent_at`, so it sends once, and
+  emails the invite list **as it is at that moment**. People added before the send date are
+  included; people added afterwards are not emailed automatically. A failed send releases the
+  claim so the next minute retries, skipping anyone already emailed.
+- The event page shows "Invite scheduled for Fri Jan 1, 10:00 AM" with **Send now** and
+  **Edit**. Afterwards it shows "Invites emailed Fri Jan 1". Before the send time, the
+  per-player button reads "Send invite early"; using it doesn't stop the scheduled send.
+- The invite must be scheduled before the RSVP-by date, and the RSVP-by date must be on or
+  before the event date. If the event date moves while the invite is unsent, the send date is
+  kept and checked again.
+- The reminder is skipped while the invite is still scheduled, so it never precedes the invite.
+- Cancelling an event before its invite went out cancels the scheduled send and emails nobody.
+- Events that existed before this feature are not scheduled: unsent ones stay unsent until the
+  organizer sends them.
 
 ### Themed Mondays and extra poker nights
 

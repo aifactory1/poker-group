@@ -100,13 +100,13 @@ describe('special events', () => {
     assert.equal(Number(none.n), 0);
   });
 
-  it('creates an event without sending invites, and defaults the deadline to 7 days before', async () => {
+  it('creates an event without sending invites, and defaults the deadline to 2 days before', async () => {
     const before = (await emailLogs('event_')).length;
     const { event, invites } = await events.createEvent({ ...EVENT, rsvp_deadline: '' }, { now: NOW });
     assert.equal(invites, null);
     assert.equal(event.status, 'scheduled');
     assert.equal(event.title, 'Quarterly Dinner');
-    assert.equal(event.rsvp_deadline, '2026-01-08');
+    assert.equal(event.rsvp_deadline, '2026-01-13');
     assert.equal((await emailLogs('event_')).length, before);
     assert.equal(await events.hasInvites(event.id), false);
     await getDb().run('DELETE FROM events WHERE id = ?', [event.id]);
@@ -567,7 +567,9 @@ describe('special events over HTTP', () => {
   it('creates an event from the form and sends invites', async () => {
     let page = await admin.get('/events/new');
     assert.equal(page.res.status, 200);
-    assert.match(page.text, /Email the invite to the selected players now/);
+    assert.match(page.text, /<legend[^>]*>Send invite<\/legend>/);
+    assert.match(page.text, /name="invite_send" value="scheduled" checked/);
+    assert.doesNotMatch(page.text, /Email the invite to the selected players now/);
     const { res } = await admin.post('/events', {
       _csrf: csrfFrom(page.text),
       title: 'Summer Dinner',

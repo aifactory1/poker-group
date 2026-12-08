@@ -12,6 +12,10 @@
       <p>There is no upcoming scheduled game right now.</p>
     <% } else { %>
       <div id="rsvp-game-line">
+        <% if (game.theme_title) { %>
+          <p id="rsvp-theme-title" style="margin:.25rem 0 .1rem;font-size:1.15rem;font-weight:700"><%= game.theme_title %></p>
+          <% if (game.theme_note) { %><p id="rsvp-theme-note" style="margin:.1rem 0 .5rem;white-space:pre-line"><%= game.theme_note %></p><% } %>
+        <% } %>
         <p id="rsvp-game-date" style="margin:.25rem 0"><strong>Game:</strong> <%= formatNiceDate(game.game_date) %></p>
         <p id="rsvp-game-time" style="margin:.25rem 0"><strong>Time:</strong> <%= formatTime12(game.start_time) %>–<%= formatTime12(game.end_time) %></p>
         <% if (typeof location !== 'undefined' && location && location.name) { %>

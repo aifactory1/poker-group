@@ -5,7 +5,7 @@ const auth = require('../auth');
 const svc = require('../services');
 const events = require('../events');
 const notify = require('../notify');
-const { formatNiceDate, formatTime12, todayISO } = require('../dates');
+const { formatNiceDate, formatTime12, todayISO, weekdayUTC } = require('../dates');
 
 const router = express.Router();
 
@@ -42,6 +42,7 @@ function formDefaults() {
     title: '',
     event_date: '',
     start_time: '18:30',
+    event_type: 'event',
     location: '',
     notes: '',
     rsvp_deadline: '',
@@ -85,13 +86,31 @@ async function pickerFor(event, query) {
   };
 }
 
+function isMondayISO(iso) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(String(iso || '')) && weekdayUTC(String(iso)) === 1;
+}
+
+// Prefill from the calendar: /events/new?event_date=2027-01-07&event_type=poker
+function newFormValues(query) {
+  const values = { ...formDefaults(), ...pick(query) };
+  values.event_type = events.normalizeType(values.event_type);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(values.event_date || ''))) values.event_date = '';
+  if (values.event_type === 'poker') {
+    if (!query || query.title == null) values.title = events.POKER_DEFAULT_TITLE;
+    if (!query || query.start_time == null) values.start_time = events.POKER_DEFAULT_START;
+  }
+  return values;
+}
+
 router.get('/new', async (req, res) => {
   res.render('admin/event-form', {
     title: 'New event',
     nav: 'events',
     mode: 'new',
     event: null,
-    values: { ...formDefaults(), ...pick(req.query) },
+    values: newFormValues(req.query),
+    isMonday: isMondayISO(req.query.event_date),
+    pokerDefaults: { title: events.POKER_DEFAULT_TITLE, start: events.POKER_DEFAULT_START },
     hasInvites: false,
     picker: await pickerFor(null, req.query),
     formatNiceDate,
@@ -100,7 +119,7 @@ router.get('/new', async (req, res) => {
 
 function pick(src) {
   const out = {};
-  for (const k of ['title', 'event_date', 'start_time', 'location', 'notes', 'rsvp_deadline', 'invitees_present']) {
+  for (const k of ['title', 'event_date', 'start_time', 'event_type', 'location', 'notes', 'rsvp_deadline', 'invitees_present']) {
     if (src && src[k] != null) out[k] = String(src[k]);
   }
   if (src && src.invitee_ids != null) out.invitee_ids = [].concat(src.invitee_ids).map(String);
@@ -162,6 +181,8 @@ router.get('/:id/edit', loadEvent, async (req, res) => {
     mode: 'edit',
     event,
     values: { ...formDefaults(), ...event, ...pick(req.query) },
+    isMonday: isMondayISO(event.event_date),
+    pokerDefaults: { title: events.POKER_DEFAULT_TITLE, start: events.POKER_DEFAULT_START },
     hasInvites: await events.hasInvites(event.id),
     picker: await pickerFor(event, req.query),
     formatNiceDate,

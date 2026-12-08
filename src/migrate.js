@@ -104,6 +104,11 @@ const ALTERS = [
   { table: 'settings', column: 'default_venue', ddl: "TEXT NOT NULL DEFAULT ''" },
   { table: 'game_nights', column: 'venue', ddl: 'TEXT' },
   { table: 'game_nights', column: 'host_id', ddl: 'INTEGER' },
+  // Optional theme for a regular Monday game, e.g. "Poker & Pizza Night". NULL = plain game.
+  { table: 'game_nights', column: 'theme_title', ddl: 'TEXT' },
+  // 'event' (default, e.g. a dinner) or 'poker' (an extra poker night on a non-Monday).
+  { table: 'events', column: 'event_type', ddl: "TEXT NOT NULL DEFAULT 'event'" },
+  { table: 'game_nights', column: 'theme_note', ddl: 'TEXT' },
   { table: 'rsvps', column: 'set_by_name', ddl: 'TEXT' },
   { table: 'rsvps', column: 'set_by_kind', ddl: 'TEXT' },
   { table: 'rsvps', column: 'message_notify_pending_at', ddl: 'TEXT' },

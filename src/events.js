@@ -25,6 +25,16 @@ const {
 const REMINDER_TIME = '10:00'; // Phoenix wall time on the reminder day
 const REMINDER_DAYS_BEFORE_EVENT = 2;
 const DEFAULT_DEADLINE_DAYS_BEFORE = 7;
+const POKER_DEFAULT_TITLE = 'Poker Night';
+const POKER_DEFAULT_START = '19:30';
+
+function normalizeType(v) {
+  return String(v || '').trim().toLowerCase() === 'poker' ? 'poker' : 'event';
+}
+
+function isPoker(event) {
+  return !!event && event.event_type === 'poker';
+}
 const MESSAGE_NOTIFY_QUIET_MS = svc.MESSAGE_NOTIFY_QUIET_MS || 2 * 60 * 1000;
 
 function httpError(message, status) {
@@ -77,6 +87,15 @@ async function listOtherEvents(now = new Date(), limit = 20) {
   );
 }
 
+/** Scheduled events with a date in [startIso, endIso], for the calendar. */
+async function eventsInRange(startIso, endIso) {
+  return await getDb().all(
+    `SELECT * FROM events WHERE status = 'scheduled' AND event_date >= ? AND event_date <= ?
+     ORDER BY event_date ASC, start_time ASC, id ASC`,
+    [startIso, endIso]
+  );
+}
+
 function whenShort(event) {
   return formatEventDay(event.event_date) + ', ' + formatTime12(event.start_time);
 }
@@ -102,6 +121,7 @@ async function eventMailFields(event, settings) {
     timeLabel: formatTime12(event.start_time),
     location: event.location,
     notes: event.notes,
+    eventType: normalizeType(event.event_type),
     deadlineLabel: event.rsvp_deadline ? formatEventDay(event.rsvp_deadline) : '',
   };
 }
@@ -109,9 +129,15 @@ async function eventMailFields(event, settings) {
 // ---------- create / edit ----------
 
 function cleanInput(input, { existing, now }) {
-  const title = String((input && input.title) || '').trim();
+  const eventType = normalizeType(input && input.event_type);
+  let title = String((input && input.title) || '').trim();
   const date = String((input && input.event_date) || '').trim();
-  const time = String((input && input.start_time) || '').trim();
+  let time = String((input && input.start_time) || '').trim();
+  // An extra poker night defaults to "Poker Night" at 7:30 PM when those are left blank.
+  if (eventType === 'poker') {
+    if (!title) title = POKER_DEFAULT_TITLE;
+    if (!time) time = POKER_DEFAULT_START;
+  }
   const location = String((input && input.location) || '').trim();
   const notes = String((input && input.notes) || '').trim();
   let deadline = String((input && input.rsvp_deadline) || '').trim();
@@ -136,16 +162,16 @@ function cleanInput(input, { existing, now }) {
   if ((!existing || existing.rsvp_deadline !== deadline) && deadline < today) {
     throw httpError('The RSVP-by date is already in the past.');
   }
-  return { title, event_date: date, start_time: time, location, notes, rsvp_deadline: deadline };
+  return { title, event_date: date, start_time: time, location, notes, rsvp_deadline: deadline, event_type: eventType };
 }
 
 async function createEvent(input, { sendInvites = false, inviteeIds, now = new Date() } = {}) {
   const v = cleanInput(input, { existing: null, now });
   const ts = nowIso();
   const res = await getDb().run(
-    `INSERT INTO events (title, event_date, start_time, location, notes, rsvp_deadline, status, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, 'scheduled', ?, ?)`,
-    [v.title, v.event_date, v.start_time, v.location, v.notes, v.rsvp_deadline, ts, ts]
+    `INSERT INTO events (title, event_date, start_time, location, notes, rsvp_deadline, event_type, status, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'scheduled', ?, ?)`,
+    [v.title, v.event_date, v.start_time, v.location, v.notes, v.rsvp_deadline, v.event_type, ts, ts]
   );
   const event = await getEvent(res.lastInsertRowid);
   await notify.log('event_created', { eventId: event.id, title: event.title, event_date: event.event_date });
@@ -282,9 +308,9 @@ async function updateEvent(id, input, { notifyChange = false, inviteeIds, now = 
   if (isPast(before, now)) throw httpError('This event has already happened.');
   const v = cleanInput(input, { existing: before, now });
   await getDb().run(
-    `UPDATE events SET title = ?, event_date = ?, start_time = ?, location = ?, notes = ?, rsvp_deadline = ?, updated_at = ?
+    `UPDATE events SET title = ?, event_date = ?, start_time = ?, location = ?, notes = ?, rsvp_deadline = ?, event_type = ?, updated_at = ?
      WHERE id = ?`,
-    [v.title, v.event_date, v.start_time, v.location, v.notes, v.rsvp_deadline, nowIso(), before.id]
+    [v.title, v.event_date, v.start_time, v.location, v.notes, v.rsvp_deadline, v.event_type, nowIso(), before.id]
   );
   if (inviteeIds !== undefined && inviteeIds !== null) {
     await replaceInvitees(before.id, normalizeIds(inviteeIds));
@@ -732,6 +758,11 @@ module.exports = {
   getEvent,
   listUpcomingEvents,
   listOtherEvents,
+  eventsInRange,
+  isPoker,
+  normalizeType,
+  POKER_DEFAULT_TITLE,
+  POKER_DEFAULT_START,
   createEvent,
   updateEvent,
   cancelEvent,

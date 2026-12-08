@@ -1,10 +1,17 @@
 <%- include('../partials/header') %>
 <section>
   <div class="card" id="game" tabindex="-1">
-    <h2>Next game</h2>
+    <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:.5rem">
+      <h2 style="margin:0">Next game</h2>
+      <a class="btn btn-secondary btn-sm" id="dash-open-calendar" href="/calendar">Calendar: plan ahead</a>
+    </div>
     <% if (!game) { %>
       <p class="muted">No upcoming scheduled Monday.</p>
     <% } else { %>
+      <% if (game.theme_title) { %>
+        <p id="dash-game-theme" style="margin:.5rem 0 .1rem;font-size:1.15rem;font-weight:700"><%= game.theme_title %></p>
+        <% if (game.theme_note) { %><p class="muted" id="dash-game-theme-note" style="margin:.1rem 0 .5rem;white-space:pre-line"><%= game.theme_note %></p><% } %>
+      <% } %>
       <p id="dash-game-summary">
         <strong>Game:</strong> <%= formatNiceDate(game.game_date) %><br />
         <strong>Time:</strong> <%= formatTime12(game.start_time) %>–<%= formatTime12(game.end_time) %><br />
@@ -156,6 +163,7 @@
     <div class="row-actions">
       <a class="btn btn-secondary btn-sm" id="dash-new-event" href="/events/new">New event</a>
       <a class="btn btn-quiet btn-sm" href="/events">All events</a>
+      <a class="btn btn-quiet btn-sm" href="/calendar">Calendar</a>
     </div>
   </div>
 </section>

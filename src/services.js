@@ -10,6 +10,7 @@ const {
   weekdayUTC,
   formatNiceDate,
   formatShortDate,
+  formatEventDay,
   formatTime12,
   phoenixDateTime,
   parsePhoenixLocalDateTime,
@@ -238,7 +239,7 @@ function comingLines(tally) {
 async function gameMailFields(game, settings) {
   const st = settings || await getSettings();
   const location = await resolveLocation(game, st);
-  return {
+  const fields = {
     groupName: st.group_name,
     dateLabel: formatNiceDate(game.game_date),
     startLabel: formatTime12(game.start_time),
@@ -247,6 +248,71 @@ async function gameMailFields(game, settings) {
     address: location.address,
     phone: location.phone,
   };
+  const theme = themeOf(game);
+  if (theme) {
+    // Only present when the organizer themed this Monday; plain games get the exact same fields as before.
+    fields.themeTitle = theme.title;
+    fields.themeNote = theme.note;
+    fields.themeWhen = formatEventDay(game.game_date) + ', ' + formatTime12(game.start_time);
+  }
+  return fields;
+}
+
+// ---- Themed Mondays ("Poker & Pizza Night"): still the regular game, just with a title and note ----
+
+const THEME_TITLE_MAX = 80;
+const THEME_NOTE_MAX = 500;
+
+/** { title, note } for a themed game row, or null for a plain one. */
+function themeOf(game) {
+  const title = game && game.theme_title ? String(game.theme_title).trim() : '';
+  if (!title) return null;
+  return { title, note: game.theme_note ? String(game.theme_note).trim() : '' };
+}
+
+/** Save (or, with a blank title, clear) the theme for a Monday. Works weeks ahead: the game row is created if needed. */
+async function setGameTheme(iso, { title, note } = {}) {
+  const t = String(title == null ? '' : title).trim();
+  const n = String(note == null ? '' : note).trim();
+  if (!t && n) throw Object.assign(new Error('Add a title for the note, or clear the note.'), { status: 400 });
+  if (t.length > THEME_TITLE_MAX) {
+    throw Object.assign(new Error('The title is too long (' + THEME_TITLE_MAX + ' characters max).'), { status: 400 });
+  }
+  if (n.length > THEME_NOTE_MAX) {
+    throw Object.assign(new Error('The note is too long (' + THEME_NOTE_MAX + ' characters max).'), { status: 400 });
+  }
+  const game = await ensureGameNight(iso);
+  await getDb().run(
+    `UPDATE game_nights SET theme_title = ?, theme_note = ?, updated_at = ? WHERE id = ?`,
+    [t || null, t ? (n || null) : null, nowIso(), game.id]
+  );
+  return await getGame(game.id);
+}
+
+/** Optional, organizer-triggered: tell players about a theme that was set after the invite went out. */
+async function sendThemeUpdate(iso, now = new Date()) {
+  const game = await getGameByDate(iso);
+  if (!game || game.status !== 'scheduled') {
+    throw Object.assign(new Error('There is no scheduled game on that date.'), { status: 400 });
+  }
+  if (iso < todayISO(now)) throw Object.assign(new Error('Past dates cannot be edited.'), { status: 400 });
+  if (!themeOf(game)) throw Object.assign(new Error('This game has no title to send.'), { status: 400 });
+  const players = (await listPlayers({ includeInactive: false })).filter((p) => String(p.email || '').trim());
+  const fields = await gameMailFields(game);
+  const records = [];
+  for (const p of players) {
+    const built = mail.themeUpdate({ ...fields, ...rsvpChoiceUrls(p) });
+    records.push(await notify.sendEmail({
+      to: p.email,
+      subject: built.subject,
+      text: built.text,
+      html: built.html,
+      meta: { kind: 'theme_update', gameId: game.id, playerId: p.id },
+    }));
+  }
+  const delivery = notify.deliveryCounts(records);
+  await notify.log('theme_update', { gameId: game.id, game_date: game.game_date, count: players.length, ...delivery });
+  return { count: players.length, delivery, records, game };
 }
 
 async function claimJobRun(jobType, gameId, result) {
@@ -1763,6 +1829,11 @@ module.exports = {
   rsvpChoiceUrls,
   claimJobRun,
   jobRunExists,
+  themeOf,
+  setGameTheme,
+  sendThemeUpdate,
+  THEME_TITLE_MAX,
+  THEME_NOTE_MAX,
   getGameByDate,
   getGame,
   ensureGameNight,

@@ -236,20 +236,35 @@ function timeRange(start, end) {
   return end ? start + '–' + end : start;
 }
 
+// A themed Monday ("Poker & Pizza Night") is still the regular game; the title leads and the note follows.
+function themeLeadText(data) {
+  if (!data.themeTitle) return '';
+  return data.themeTitle + '\n' + (data.themeNote ? data.themeNote + '\n' : '') + '\n';
+}
+
+function themeNoteHtml(data) {
+  return data.themeNote ? para(data.themeNote) : '';
+}
+
 function invite(data) {
   const group = data.groupName || 'Poker Group';
-  const subject = group + ' — you\'re invited for ' + data.dateLabel;
+  const themed = !!data.themeTitle;
+  const subject = themed
+    ? data.themeTitle + ' — ' + data.themeWhen
+    : group + ' — you\'re invited for ' + data.dateLabel;
   const timeLabel = timeRange(data.startLabel, data.endLabel);
   const text =
+    themeLeadText(data) +
     'You\'re invited to ' + group + '.\n\n' +
     detailsText(detailsFrom(data, timeLabel)) +
     '\n' + rsvpTextLinks(data);
   const html = wrap({
     groupName: group,
     title: subject,
-    preheader: 'RSVP for ' + data.dateLabel,
+    preheader: themed ? data.themeTitle + ' — RSVP for ' + data.dateLabel : 'RSVP for ' + data.dateLabel,
     bodyHtml:
-      heading('You\'re invited') +
+      (themed ? heading(data.themeTitle) + themeNoteHtml(data) : '') +
+      heading(themed ? 'You\'re invited to ' + group : 'You\'re invited') +
       detailsHtml(detailsFrom(data, timeLabel)) +
       rsvpButtons(data),
   });
@@ -258,9 +273,13 @@ function invite(data) {
 
 function reminder(data) {
   const group = data.groupName || 'Poker Group';
-  const subject = 'Reminder: RSVP for ' + group + ' on ' + data.dateLabel;
+  const themed = !!data.themeTitle;
+  const subject = themed
+    ? 'Reminder: ' + data.themeTitle + ' — ' + data.themeWhen
+    : 'Reminder: RSVP for ' + group + ' on ' + data.dateLabel;
   const timeLabel = timeRange(data.startLabel, data.endLabel);
   const text =
+    themeLeadText(data) +
     'We have not heard from you yet.\n\n' +
     detailsText(detailsFrom(data, timeLabel)) +
     messagesText(data.publicMessages) +
@@ -268,8 +287,9 @@ function reminder(data) {
   const html = wrap({
     groupName: group,
     title: subject,
-    preheader: 'Please RSVP for ' + data.dateLabel,
+    preheader: themed ? data.themeTitle + ' — please RSVP for ' + data.dateLabel : 'Please RSVP for ' + data.dateLabel,
     bodyHtml:
+      (themed ? heading(data.themeTitle) + themeNoteHtml(data) : '') +
       heading('A reminder to RSVP') +
       detailsHtml(detailsFrom(data, timeLabel)) +
       messagesHtml(data.publicMessages) +
@@ -280,7 +300,8 @@ function reminder(data) {
 
 function gameDaySummary(data) {
   const group = data.groupName || 'Poker Group';
-  const subject = group + ' — today, ' + data.dateLabel;
+  const themed = !!data.themeTitle;
+  const subject = themed ? data.themeTitle + ' — today, ' + data.themeWhen : group + ' — today, ' + data.dateLabel;
   const timeLabel = timeRange(data.startLabel, data.endLabel);
   const coming = data.coming || [];
   const confirmed =
@@ -289,6 +310,7 @@ function gameDaySummary(data) {
     (data.minimum != null ? ' (need ' + data.minimum + ')' : '');
   const whoText = coming.length ? '\nWho\'s in:\n' + coming.join('\n') + '\n' : '';
   const text =
+    themeLeadText(data) +
     detailsText(detailsFrom(data, timeLabel)) +
     confirmed + '\n' +
     whoText +
@@ -305,6 +327,7 @@ function gameDaySummary(data) {
     title: subject,
     preheader: confirmed,
     bodyHtml:
+      (themed ? heading(data.themeTitle) + themeNoteHtml(data) : '') +
       heading('Today\'s game') +
       detailsHtml(detailsFrom(data, timeLabel)) +
       para(confirmed) +
@@ -463,6 +486,15 @@ function skippedMondayPing(data) {
 // ---- Special events (one-off get-togethers, never the Monday game) ----
 
 const EVENT_TAG = 'Special event — this is separate from the Monday game.';
+const POKER_TAG = 'Extra poker night — in addition to our regular Monday game.';
+
+function eventTag(data) {
+  return data && data.eventType === 'poker' ? POKER_TAG : EVENT_TAG;
+}
+
+function eventLabel(data) {
+  return data && data.eventType === 'poker' ? 'Extra poker night' : 'Special event';
+}
 
 function eventSubject(data) {
   return data.title + ': ' + data.whenShort;
@@ -490,27 +522,27 @@ function eventDetailsHtml(data) {
   );
 }
 
-function eventTagHtml() {
+function eventTagHtml(data) {
   return '<p style="margin:0 0 6px;font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#8a6a00;">' +
-    'Special event</p>';
+    escapeHtml(eventLabel(data)) + '</p>';
 }
 
 function eventInvite(data) {
   const group = data.groupName || 'Poker Group';
   const subject = eventSubject(data) + ' — can you make it?';
   const text =
-    'You\'re invited: ' + data.title + '\n' + EVENT_TAG + '\n\n' +
+    'You\'re invited: ' + data.title + '\n' + eventTag(data) + '\n\n' +
     eventDetailsText(data) + '\n' + rsvpTextLinks(data);
   const html = wrap({
     groupName: group,
     title: subject,
-    preheader: 'Special event: ' + data.title + ' on ' + data.dateLabel + '. Tap Yes, No or Maybe.',
+    preheader: eventLabel(data) + ': ' + data.title + ' on ' + data.dateLabel + '. Tap Yes, No or Maybe.',
     bodyHtml:
-      eventTagHtml() +
+      eventTagHtml(data) +
       heading(data.title) +
       eventDetailsHtml(data) +
       rsvpButtons(data) +
-      '<p style="margin:12px 0 0;font-size:13px;color:#777;">' + escapeHtml(EVENT_TAG) + '</p>',
+      '<p style="margin:12px 0 0;font-size:13px;color:#777;">' + escapeHtml(eventTag(data)) + '</p>',
   });
   return { subject, text, html };
 }
@@ -523,19 +555,19 @@ function eventReminder(data) {
   else if (data.responseStatus === 'maybe') lead = 'You\'re down as a Maybe. Can you let us know for sure?';
   else lead = 'We haven\'t heard from you yet. Can you make it?';
   const text =
-    'Reminder: ' + data.title + '\n' + EVENT_TAG + '\n\n' + lead + '\n\n' +
+    'Reminder: ' + data.title + '\n' + eventTag(data) + '\n\n' + lead + '\n\n' +
     eventDetailsText(data) + '\n' + rsvpTextLinks(data);
   const html = wrap({
     groupName: group,
     title: subject,
     preheader: lead,
     bodyHtml:
-      eventTagHtml() +
+      eventTagHtml(data) +
       heading('Reminder: ' + data.title) +
       para(lead) +
       eventDetailsHtml(data) +
       rsvpButtons(data) +
-      '<p style="margin:12px 0 0;font-size:13px;color:#777;">' + escapeHtml(EVENT_TAG) + '</p>',
+      '<p style="margin:12px 0 0;font-size:13px;color:#777;">' + escapeHtml(eventTag(data)) + '</p>',
   });
   return { subject, text, html };
 }
@@ -547,12 +579,12 @@ function eventCancel(data) {
     data.title + ' on ' + data.dateLabel + ' has been cancelled.\n' +
     (data.reason ? 'Reason: ' + data.reason + '\n' : '') +
     (data.cancelledBy ? 'Cancelled by ' + data.cancelledBy + '.\n' : '') +
-    '\n' + EVENT_TAG + '\n';
+    '\n' + eventTag(data) + '\n';
   const html = wrap({
     groupName: group,
     title: subject,
     preheader: data.title + ' on ' + data.dateLabel + ' has been cancelled',
-    bodyHtml: eventTagHtml() + heading('Cancelled: ' + data.title) + para(lines.trim()),
+    bodyHtml: eventTagHtml(data) + heading('Cancelled: ' + data.title) + para(lines.trim()),
   });
   return { subject, text: lines, html };
 }
@@ -562,7 +594,7 @@ function eventUpdate(data) {
   const subject = 'Updated: ' + eventSubject(data) + ' — details changed';
   const changes = (data.changes || []).map((c) => '• ' + c).join('\n');
   const text =
-    data.title + ' has changed.\n' + EVENT_TAG + '\n\n' +
+    data.title + ' has changed.\n' + eventTag(data) + '\n\n' +
     (changes ? 'What changed:\n' + changes + '\n\n' : '') +
     'Now:\n' + eventDetailsText(data) + '\nPlease check your RSVP still works for you:\n' + rsvpTextLinks(data);
   const html = wrap({
@@ -570,18 +602,43 @@ function eventUpdate(data) {
     title: subject,
     preheader: data.title + ' has changed. Now ' + data.dateLabel + ', ' + data.timeLabel,
     bodyHtml:
-      eventTagHtml() +
+      eventTagHtml(data) +
       heading('Updated: ' + data.title) +
       (changes ? para('What changed:\n' + changes) : '') +
       eventDetailsHtml(data) +
       para('Please check your RSVP still works for you.') +
       rsvpButtons(data) +
-      '<p style="margin:12px 0 0;font-size:13px;color:#777;">' + escapeHtml(EVENT_TAG) + '</p>',
+      '<p style="margin:12px 0 0;font-size:13px;color:#777;">' + escapeHtml(eventTag(data)) + '</p>',
+  });
+  return { subject, text, html };
+}
+
+// Optional "Send update to players" after a theme is added to a game whose invite already went out.
+function themeUpdate(data) {
+  const group = data.groupName || 'Poker Group';
+  const subject = 'Update: ' + data.themeTitle + ' — ' + data.themeWhen;
+  const timeLabel = timeRange(data.startLabel, data.endLabel);
+  const text =
+    themeLeadText(data) +
+    'This Monday\'s game now has a theme. It\'s still the regular game.\n\n' +
+    detailsText(detailsFrom(data, timeLabel)) +
+    '\n' + rsvpTextLinks(data);
+  const html = wrap({
+    groupName: group,
+    title: subject,
+    preheader: data.themeTitle + ' — ' + data.dateLabel,
+    bodyHtml:
+      heading(data.themeTitle) +
+      themeNoteHtml(data) +
+      para('This Monday\'s game now has a theme. It\'s still the regular game.') +
+      detailsHtml(detailsFrom(data, timeLabel)) +
+      rsvpButtons(data),
   });
   return { subject, text, html };
 }
 
 module.exports = {
+  themeUpdate,
   eventInvite,
   eventReminder,
   eventCancel,

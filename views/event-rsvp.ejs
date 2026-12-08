@@ -1,7 +1,8 @@
 <%- include('partials/header') %>
 <section>
   <div class="card">
-    <p class="muted" style="margin:0 0 .15rem;text-transform:uppercase;letter-spacing:.06em;font-size:.75rem;font-weight:700">Special event</p>
+    <p class="muted" style="margin:0 0 .15rem;text-transform:uppercase;letter-spacing:.06em;font-size:.75rem;font-weight:700"><%= event.event_type === 'poker' ? 'Extra poker night' : 'Special event' %></p>
+    <% if (event.event_type === 'poker') { %><p class="muted" id="rsvp-poker-note" style="margin:0 0 .4rem">In addition to our regular Monday game.</p><% } %>
     <h2><%= event.title %></h2>
     <% if (typeof admin !== 'undefined' && admin) { %>
       <p class="row-actions" style="margin:.25rem 0 .75rem"><a class="btn btn-secondary" href="/events/<%= event.id %>">Back to event</a></p>

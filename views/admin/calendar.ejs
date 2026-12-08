@@ -27,6 +27,9 @@
     </div>
     <div class="legend">
       <span><i class="swatch game"></i> Monday game</span>
+      <span><span class="cal-star" aria-hidden="true">★</span> Themed</span>
+      <span><span class="cal-ev-dot" aria-hidden="true"></span> Special event</span>
+      <span><span class="cal-spade" aria-hidden="true">♠</span> Extra poker night</span>
       <span><i class="swatch ex"></i> Skipped or cancelled</span>
       <span><i class="swatch hol"></i> Holiday</span>
       <span><i class="swatch sel"></i> Selected</span>
@@ -51,46 +54,102 @@
             else classes.push('exception');
           }
           var labelBits = [formatNiceDate(cell.iso)];
+          var themed = cell.game && cell.game.theme_title;
+          if (themed) { classes.push('themed'); labelBits.push('themed: ' + cell.game.theme_title); }
+          if (cell.game && cell.game.status === 'skipped') labelBits.push('skipped');
+          if (cell.game && cell.game.status === 'cancelled') labelBits.push('cancelled');
+          if (cell.events.length) {
+            classes.push('has-event');
+            cell.events.forEach(function (e) { labelBits.push((e.event_type === 'poker' ? 'extra poker night: ' : 'event: ') + e.title); });
+          }
           if (cell.holiday) labelBits.push(cell.holiday.label);
           if (cell.isPast) labelBits.push('past date');
           var aria = labelBits.join(', ');
+          var tag = themed ? cell.game.theme_title : (cell.events.length ? cell.events[0].title : '');
+          var inner = '<span class="cal-num">' + cell.day + '</span>' +
+            (themed ? '<span class="cal-star" aria-hidden="true">★</span>' : '') +
+            (cell.events.some(function (e) { return e.event_type === 'poker'; }) ? '<span class="cal-spade" aria-hidden="true">♠</span>' : '') +
+            (cell.events.some(function (e) { return e.event_type !== 'poker'; }) ? '<span class="cal-ev-dot" aria-hidden="true"></span>' : '') +
+            (tag ? '<span class="cal-tag">' + tag.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</span>' : '') +
+            (cell.holiday ? '<span class="cal-hol-label">' + cell.holiday.shortLabel + '</span>' : '');
+          var href;
+          // Every future day opens the panel below; non-Mondays offer the two event choices there.
+          href = '/calendar?year=' + year + '&amp;month=' + month + '&amp;date=' + cell.iso + '#cal-details';
         %>
           <% if (cell.isPast) { %>
-            <div class="<%= classes.join(' ') %>" aria-disabled="true" aria-label="<%= aria %>"><span class="cal-num"><%= cell.day %></span><% if (cell.holiday) { %><span class="cal-hol-label"><%= cell.holiday.shortLabel %></span><% } %></div>
+            <div class="<%= classes.join(' ') %>" aria-disabled="true" aria-label="<%= aria %>"><%- inner %></div>
           <% } else { %>
-            <a class="<%= classes.join(' ') %>" href="/calendar?year=<%= year %>&amp;month=<%= month %>&amp;date=<%= cell.iso %>#cal-details" aria-selected="<%= cell.selected ? 'true' : 'false' %>" aria-label="<%= aria %>"><span class="cal-num"><%= cell.day %></span><% if (cell.holiday) { %><span class="cal-hol-label"><%= cell.holiday.shortLabel %></span><% } %></a>
+            <a class="<%= classes.join(' ') %>" href="<%- href %>" aria-selected="<%= cell.selected ? 'true' : 'false' %>" aria-label="<%= aria %>"><%- inner %></a>
           <% } %>
         <% } %>
       <% }) %>
     </div>
     <div id="cal-details" tabindex="-1"></div>
     <% if (selected) { %>
-    <div class="cal-selected-bar" aria-live="polite">
-        <div><strong>Selected:</strong> <%= formatNiceDate(selected) %>
+    <div class="cal-selected-bar" id="cal-panel" aria-live="polite">
+        <div><span class="muted">Selected:</span> <strong><%= formatNiceDate(selected) %></strong>
           <% if (selectedGame) { %>
-            — <%= selectedGame.status %><% if (selectedGame.skip_reason) { %> (<%= selectedGame.skip_reason %>)<% } %>
+            <span class="muted">— <%= selectedGame.status %><% if (selectedGame.skip_reason) { %> (<%= selectedGame.skip_reason %>)<% } %>
             · <%= formatTime12(selectedGame.start_time) %>–<%= formatTime12(selectedGame.end_time) %>
-            <% if (typeof location !== 'undefined' && location && location.name) { %> · <%= location.name %><% } %>
+            <% if (typeof location !== 'undefined' && location && location.name) { %> · <%= location.name %><% } %></span>
           <% } else if (selectedHoliday) { %>
-            — <%= selectedHoliday.label %>
+            <span class="muted">— <%= selectedHoliday.label %></span>
           <% } else { %>
-            — not a Monday game night
+            <span class="muted">— not a Monday game night</span>
           <% } %>
         </div>
-        <% if (selectedHoliday && selectedGame) { %>
-          <p class="muted" style="margin:.4rem 0 0">Holiday: <%= selectedHoliday.label %></p>
-        <% } else if (selectedHoliday) { %>
+        <% if (selectedHoliday) { %>
           <p class="muted" style="margin:.4rem 0 0">Holiday: <%= selectedHoliday.label %></p>
         <% } %>
+        <% selectedEvents.forEach(function (e) { %>
+          <p style="margin:.4rem 0 0"><% if (e.event_type === 'poker') { %><span class="cal-spade" aria-hidden="true">♠</span> Extra poker night<% } else { %><span class="cal-ev-dot" aria-hidden="true"></span> Special event<% } %>: <a href="/events/<%= e.id %>"><%= e.title %></a>, <%= formatTime12(e.start_time) %></p>
+        <% }) %>
+        <% if (!selectedIsMonday) { %>
+          <div id="cal-add-event">
+            <p class="muted" style="margin:.6rem 0 0">Add something on this day:</p>
+            <div class="cal-choose">
+              <a class="btn btn-primary btn-sm" id="cal-new-poker" href="/events/new?event_date=<%= selected %>&amp;event_type=poker"><span aria-hidden="true">♠</span> Extra poker night</a>
+              <a class="btn btn-secondary btn-sm" id="cal-new-event" href="/events/new?event_date=<%= selected %>&amp;event_type=event">Other event</a>
+            </div>
+          </div>
+        <% } %>
         <% if (selectedGame) { %>
-          <div class="row-actions">
+          <form method="post" action="/calendar/theme" id="theme-form" style="margin-top:.75rem">
+            <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+            <input type="hidden" name="date" value="<%= selected %>" />
+            <input type="hidden" name="year" value="<%= year %>" />
+            <input type="hidden" name="month" value="<%= month %>" />
+            <label class="field">Special title <span class="hint">Optional. Still the regular game, with a theme.</span>
+              <input type="text" name="theme_title" id="theme-title" maxlength="<%= themeMax.title %>" placeholder="Poker &amp; Pizza Night" value="<%= selectedGame.theme_title || '' %>" />
+            </label>
+            <label class="field">Note <span class="hint">Shown in the invite, reminder and on the RSVP page.</span>
+              <textarea name="theme_note" id="theme-note" rows="2" maxlength="<%= themeMax.note %>" placeholder="Pizza's on the house — bring $5 for the pie fund"><%= selectedGame.theme_note || '' %></textarea>
+            </label>
+            <div class="row-actions">
+              <button type="submit" class="btn btn-primary btn-sm" id="theme-save">Save title</button>
+              <% if (selectedGame.theme_title) { %>
+                <button type="submit" name="action" value="clear" class="btn btn-quiet btn-sm" id="theme-clear" formnovalidate onclick="return confirm('Clear the title and note for this Monday?');">Clear</button>
+              <% } %>
+            </div>
+          </form>
+          <% if (selectedGame.theme_title && selectedGame.status === 'scheduled' && selectedInviteSent) { %>
+            <form method="post" action="/calendar/theme/notify" style="margin-top:.5rem" onsubmit="return confirm(<%= JSON.stringify('Email everyone an update about ' + selectedGame.theme_title + '? The invite already went out.') %>);">
+              <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+              <input type="hidden" name="date" value="<%= selected %>" />
+              <input type="hidden" name="year" value="<%= year %>" />
+              <input type="hidden" name="month" value="<%= month %>" />
+              <p class="muted" style="margin:0 0 .3rem">The invite already went out. Players will see the title on the RSVP page, but nothing is re-sent unless you choose to.</p>
+              <button type="submit" class="btn btn-secondary btn-sm" id="theme-notify">Send update to players</button>
+            </form>
+          <% } %>
+          <div class="row-actions" style="margin-top:.75rem">
             <% if (selectedGame.status === 'scheduled') { %>
               <form method="post" action="/calendar/skip">
                 <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
                 <input type="hidden" name="date" value="<%= selected %>" />
                 <input type="hidden" name="year" value="<%= year %>" />
                 <input type="hidden" name="month" value="<%= month %>" />
-                <button type="submit" class="btn btn-danger btn-sm">Skip selected Monday (no game)</button>
+                <button type="submit" class="btn btn-danger btn-sm" onclick="return confirm('Skip this Monday? There will be no game.');">Skip selected Monday (no game)</button>
               </form>
             <% } else { %>
               <form method="post" action="/calendar/restore">
@@ -102,26 +161,52 @@
               </form>
             <% } %>
           </div>
-          <form method="post" action="/calendar/times" style="margin-top:.75rem">
-            <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
-            <input type="hidden" name="date" value="<%= selected %>" />
-            <input type="hidden" name="year" value="<%= year %>" />
-            <input type="hidden" name="month" value="<%= month %>" />
-            <div class="grid-2">
-              <label class="field">Start time this night
-                <input type="time" name="night_start" value="<%= selectedGame.start_time %>" />
-              </label>
-              <label class="field">End time this night
-                <input type="time" name="night_end" value="<%= selectedGame.end_time %>" />
-              </label>
-            </div>
-            <%- include('../partials/host-picker', { hosts: hosts, hostSelect: hostSelect, prefix: 'cal' }) %>
-            <div class="row-actions">
-              <button type="submit" class="btn btn-secondary btn-sm">Save time and host for this Monday</button>
-            </div>
-          </form>
+          <details style="margin-top:.75rem">
+            <summary class="muted" style="cursor:pointer">Time and host</summary>
+            <form method="post" action="/calendar/times" style="margin-top:.5rem">
+              <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+              <input type="hidden" name="date" value="<%= selected %>" />
+              <input type="hidden" name="year" value="<%= year %>" />
+              <input type="hidden" name="month" value="<%= month %>" />
+              <div class="grid-2">
+                <label class="field">Start time this night
+                  <input type="time" name="night_start" value="<%= selectedGame.start_time %>" />
+                </label>
+                <label class="field">End time this night
+                  <input type="time" name="night_end" value="<%= selectedGame.end_time %>" />
+                </label>
+              </div>
+              <%- include('../partials/host-picker', { hosts: hosts, hostSelect: hostSelect, prefix: 'cal' }) %>
+              <div class="row-actions">
+                <button type="submit" class="btn btn-secondary btn-sm">Save time and host for this Monday</button>
+              </div>
+            </form>
+          </details>
         <% } %>
     </div>
+    <% } %>
+    <% var agenda = []; %>
+    <% days.forEach(function (c) { if (c.pad || c.isPast) return;
+         if (c.game && c.game.theme_title) agenda.push({ iso: c.iso, kind: 'theme', label: c.game.theme_title, note: c.game.theme_note, status: c.game.status });
+         c.events.forEach(function (e) { agenda.push({ iso: c.iso, kind: 'event', label: e.title, href: '/events/' + e.id, time: e.start_time, poker: e.event_type === 'poker' }); });
+       }); %>
+    <% if (agenda.length) { %>
+      <h3>This month</h3>
+      <ul class="check-list" id="cal-agenda">
+        <% agenda.forEach(function (a) { %>
+          <li>
+            <% if (a.kind === 'theme') { %>
+              <span class="cal-star" aria-hidden="true">★</span>
+              <span><a href="/calendar?year=<%= year %>&amp;month=<%= month %>&amp;date=<%= a.iso %>#cal-details"><strong><%= a.label %></strong></a>
+                <span class="muted">· Monday game, <%= formatNiceDate(a.iso) %><% if (a.status !== 'scheduled') { %> (<%= a.status %>)<% } %></span></span>
+            <% } else { %>
+              <% if (a.poker) { %><span class="cal-spade" aria-hidden="true">♠</span><% } else { %><span class="cal-ev-dot" aria-hidden="true"></span><% } %>
+              <span><a href="<%= a.href %>"><strong><%= a.label %></strong></a>
+                <span class="muted">· <%= formatNiceDate(a.iso) %>, <%= formatTime12(a.time) %></span></span>
+            <% } %>
+          </li>
+        <% }) %>
+      </ul>
     <% } %>
     <h3>Upcoming scheduled nights</h3>
     <ul class="check-list">
@@ -130,7 +215,7 @@
           <% if (g.status === 'scheduled') { %>
             <span>♠</span>
             <span>
-              <strong><%= formatNiceDate(g.game_date) %></strong>
+              <strong><%= formatNiceDate(g.game_date) %></strong><% if (g.theme_title) { %> · <%= g.theme_title %><% } %>
               · <%= formatTime12(g.start_time) %>–<%= formatTime12(g.end_time) %>
             </span>
           <% } else { %>

@@ -509,6 +509,41 @@
   });
 })();
 
+  // Special events: type picker (Event / Extra poker night) and the Monday hint.
+  (function () {
+    var picker = document.getElementById('event-type-picker');
+    var titleEl = document.getElementById('event-title');
+    var timeEl = document.getElementById('event-time');
+    var dateEl = document.getElementById('event-date');
+    var hint = document.getElementById('event-monday-hint');
+    if (dateEl && hint) {
+      var updateHint = function () {
+        var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateEl.value || '');
+        var isMon = false;
+        if (m) isMon = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], 12)).getUTCDay() === 1;
+        hint.hidden = !isMon;
+      };
+      dateEl.addEventListener('change', updateHint);
+      dateEl.addEventListener('input', updateHint);
+      updateHint();
+    }
+    if (picker && titleEl && timeEl) {
+      var pokerTitle = picker.getAttribute('data-poker-title') || 'Poker Night';
+      var pokerStart = picker.getAttribute('data-poker-start') || '19:30';
+      var defaultStart = '18:30';
+      picker.addEventListener('change', function (ev) {
+        if (!ev.target || ev.target.name !== 'event_type') return;
+        if (ev.target.value === 'poker') {
+          if (!titleEl.value.trim()) titleEl.value = pokerTitle;
+          if (!timeEl.value || timeEl.value === defaultStart) timeEl.value = pokerStart;
+        } else {
+          if (titleEl.value.trim() === pokerTitle) titleEl.value = '';
+          if (timeEl.value === pokerStart) timeEl.value = defaultStart;
+        }
+      });
+    }
+  })();
+
   // Special events: invitee checklist on the create/edit form.
   var inviteePicker = document.getElementById('invitee-picker');
   if (inviteePicker) {

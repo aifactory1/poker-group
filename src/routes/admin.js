@@ -277,6 +277,11 @@ router.get('/calendar', async (req, res) => {
     year += 1;
   }
   await svc.gamesInMonth(year, month);
+  const monthStart = year + '-' + String(month).padStart(2, '0') + '-01';
+  const monthEnd = year + '-' + String(month).padStart(2, '0') + '-' + String(daysInMonth(year, month)).padStart(2, '0');
+  const monthEvents = await events.eventsInRange(monthStart, monthEnd);
+  const eventsByDate = {};
+  for (const e of monthEvents) (eventsByDate[e.event_date] = eventsByDate[e.event_date] || []).push(e);
   const requested = req.query.date || null;
   const selected = requested && requested >= today ? requested : null;
   const selectedGame = selected ? await svc.getGameByDate(selected) : null;
@@ -300,10 +305,12 @@ router.get('/calendar', async (req, res) => {
       selected: !isPast && iso === selected,
       game,
       holiday: hol,
+      events: eventsByDate[iso] || [],
     });
   }
   const settings = await svc.getSettings();
   const hosts = await svc.listHosts();
+  const selectedInviteSent = selectedGame ? await svc.jobRunExists('invite', selectedGame.id) : false;
   const upcoming = await svc.upcomingList(8);
   const prev = month === 1 ? { year: year - 1, month: 12 } : { year, month: month - 1 };
   const next = month === 12 ? { year: year + 1, month: 1 } : { year, month: month + 1 };
@@ -319,6 +326,11 @@ router.get('/calendar', async (req, res) => {
     selected,
     selectedGame,
     selectedHoliday,
+    selectedEvents: selected ? (eventsByDate[selected] || []) : [],
+    selectedIsMonday: selected ? weekdayUTC(selected) === 1 : false,
+    selectedInviteSent,
+    monthEvents,
+    themeMax: { title: svc.THEME_TITLE_MAX, note: svc.THEME_NOTE_MAX },
     settings,
     hosts,
     location: selectedGame ? svc.locationFrom(selectedGame, settings, hosts) : svc.locationFrom(null, settings, hosts),
@@ -359,6 +371,38 @@ router.post('/calendar/restore', async (req, res) => {
     req.flash('error', err.message);
   }
   res.redirect('/calendar?year=' + year + '&month=' + month + '#calendar');
+});
+
+// Give a Monday a theme ("Poker & Pizza Night") or clear it. It stays the regular game.
+router.post('/calendar/theme', async (req, res) => {
+  const date = req.body.date;
+  const year = req.body.year;
+  const month = req.body.month;
+  try {
+    if (!date) throw Object.assign(new Error('Select a Monday first'), { status: 400 });
+    rejectPastGameDate(date);
+    if (weekdayUTC(date) !== 1) throw Object.assign(new Error('Themes are for Monday games.'), { status: 400 });
+    const clearing = req.body.action === 'clear';
+    const game = await svc.setGameTheme(date, clearing ? {} : { title: req.body.theme_title, note: req.body.theme_note });
+    req.flash('ok', game.theme_title ? 'Saved "' + game.theme_title + '" for ' + formatNiceDate(date) + '.' : 'Title cleared for ' + formatNiceDate(date) + '.');
+  } catch (err) {
+    req.flash('error', err.message);
+  }
+  res.redirect('/calendar?year=' + year + '&month=' + month + (date ? '&date=' + encodeURIComponent(date) : '') + '#cal-details');
+});
+
+router.post('/calendar/theme/notify', async (req, res) => {
+  const date = req.body.date;
+  const year = req.body.year;
+  const month = req.body.month;
+  try {
+    if (!date) throw Object.assign(new Error('Select a Monday first'), { status: 400 });
+    const result = await svc.sendThemeUpdate(date);
+    req.flash('ok', notifiedFlash('Update sent to ' + result.count + ' player' + (result.count === 1 ? '' : 's') + '.', result.delivery));
+  } catch (err) {
+    req.flash('error', err.message);
+  }
+  res.redirect('/calendar?year=' + year + '&month=' + month + (date ? '&date=' + encodeURIComponent(date) : '') + '#cal-details');
 });
 
 router.post('/calendar/times', async (req, res) => {

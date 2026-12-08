@@ -4,6 +4,13 @@
     <h2><%= mode === 'edit' ? 'Edit event' : 'New event' %></h2>
     <form method="post" action="<%= mode === 'edit' ? '/events/' + event.id : '/events' %>" id="event-form">
       <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+      <fieldset class="field" id="event-type-picker" style="border:0;padding:0;margin:0 0 1rem" data-poker-title="<%= pokerDefaults.title %>" data-poker-start="<%= pokerDefaults.start %>">
+        <legend style="font-weight:600;font-size:.9rem;color:var(--ink-soft);padding:0">Type</legend>
+        <div class="type-choice">
+          <label><input type="radio" name="event_type" value="event" <%= values.event_type !== 'poker' ? 'checked' : '' %> /> Event <span class="muted">dinner, get-together</span></label>
+          <label><input type="radio" name="event_type" value="poker" <%= values.event_type === 'poker' ? 'checked' : '' %> /> <span class="cal-spade" aria-hidden="true">♠</span> Extra poker night <span class="muted">in addition to Monday</span></label>
+        </div>
+      </fieldset>
       <label class="field">Title
         <input type="text" name="title" id="event-title" maxlength="100" required placeholder="Quarterly Dinner" value="<%= values.title %>" />
       </label>
@@ -15,6 +22,7 @@
           <input type="time" name="start_time" id="event-time" required value="<%= values.start_time %>" />
         </label>
       </div>
+      <p class="event-monday-hint muted" id="event-monday-hint" <%= isMonday ? '' : 'hidden' %>>Playing poker that night? Use the Monday game's theme instead.</p>
       <label class="field">Venue
         <input type="text" name="location" id="event-location" maxlength="300" required placeholder="Venue name or someone's home, plus address" value="<%= values.location %>" />
       </label>

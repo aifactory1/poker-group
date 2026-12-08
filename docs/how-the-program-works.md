@@ -83,8 +83,8 @@ The main tables:
 
 Special events have their own tables so they can't interfere with the Monday game:
 
-- **events**: title, date, start time, venue, notes, RSVP-by date, status, and a
-  `reminder_sent_at` flag.
+- **events**: title, date, start time, venue, notes, RSVP-by date, status, a
+  `reminder_sent_at` flag, and an `event_type` (`event`, or `poker` for an extra poker night).
 - **event_rsvps**: one row per player per event.
 - **event_invites**: which players have actually been **emailed** an invite.
 - **event_invitees**: which players are **on the invite list** for an event. The organizer
@@ -191,6 +191,17 @@ skipped, since it would just repeat the invite.
 - **Cancel:** sends a cancellation email to invitees who were emailed, and closes RSVPs.
 - **Player page:** uses the same Yes / No / Maybe design as the game. A player who isn't on
   the invite list sees that they aren't invited and can't answer.
+
+### Themed Mondays and extra poker nights
+
+- **Themed Monday:** the calendar lets the organizer give a future Monday a title and note
+  (`game_nights.theme_title` / `theme_note`). It is still the regular game with the same
+  jobs; the invite, reminder and summary emails and the RSVP pages simply lead with the title.
+  Nothing is re-sent when a theme is added late; an optional "Send update to players" button does that.
+- **Extra poker night:** an event with type `poker`. It defaults to the title "Poker Night"
+  at 7:30 PM, its emails and RSVP page say "Extra poker night, in addition to our regular
+  Monday game", and the calendar marks it with a spade. Everything else works like any
+  special event.
 
 ## 9. Security basics
 

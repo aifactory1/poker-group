@@ -3,6 +3,7 @@
   <div class="card" id="event">
     <p class="row-actions" style="margin:0 0 .5rem"><a class="btn btn-quiet btn-sm" href="/events">← All events</a></p>
     <h2><%= event.title %></h2>
+    <% if (event.event_type === 'poker') { %><p class="muted" id="event-type-label" style="margin:-.25rem 0 .5rem"><span class="cal-spade" aria-hidden="true">♠</span> Extra poker night, in addition to the regular Monday game</p><% } %>
     <p id="event-summary">
       <strong>Date:</strong> <%= formatNiceDate(event.event_date) %><br />
       <strong>Time:</strong> <%= formatTime12(event.start_time) %><br />

@@ -90,6 +90,16 @@ const EVENT_INVITES_SQL = `CREATE TABLE IF NOT EXISTS event_invites (
   FOREIGN KEY (player_id) REFERENCES players(id) ON DELETE CASCADE
 )`;
 
+const EVENT_INVITEES_SQL = `CREATE TABLE IF NOT EXISTS event_invitees (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  event_id INTEGER NOT NULL,
+  player_id INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE (event_id, player_id),
+  FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE,
+  FOREIGN KEY (player_id) REFERENCES players(id) ON DELETE CASCADE
+)`;
+
 const ALTERS = [
   { table: 'settings', column: 'default_venue', ddl: "TEXT NOT NULL DEFAULT ''" },
   { table: 'game_nights', column: 'venue', ddl: 'TEXT' },
@@ -169,6 +179,15 @@ async function applySchemaUpdates(db) {
       db.dialect === 'postgres' ? sql.replace(/INTEGER PRIMARY KEY AUTOINCREMENT/g, 'SERIAL PRIMARY KEY') : sql
     );
   }
+  // Invitee selection for special events: events.invitees_customized = 0 means "every active
+  // player with an email" (how events created before this feature behaved); 1 means the
+  // organizer's explicit list in event_invitees.
+  const inviteesSql =
+    db.dialect === 'postgres'
+      ? EVENT_INVITEES_SQL.replace(/INTEGER PRIMARY KEY AUTOINCREMENT/g, 'SERIAL PRIMARY KEY')
+      : EVENT_INVITEES_SQL;
+  await db.exec(inviteesSql);
+  await addColumnIfMissing(db, 'events', 'invitees_customized', 'INTEGER NOT NULL DEFAULT 0');
   for (const a of ALTERS) {
     await addColumnIfMissing(db, a.table, a.column, a.ddl);
   }

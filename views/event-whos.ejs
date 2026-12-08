@@ -11,7 +11,7 @@
       <strong><%= event.title %></strong><br />
       <strong>Date:</strong> <%= formatNiceDate(event.event_date) %><br />
       <strong>Time:</strong> <%= formatTime12(event.start_time) %><br />
-      <% if (event.location) { %><strong>Where:</strong> <%= event.location %><br /><% } %>
+      <% if (event.location) { %><strong>Venue:</strong> <%= event.location %><br /><% } %>
       <% if (event.status === 'cancelled') { %>
         <span class="status-pill cancelled">Cancelled</span>
         <% if (event.cancel_reason) { %><span> <%= event.cancel_reason %></span><% } %>

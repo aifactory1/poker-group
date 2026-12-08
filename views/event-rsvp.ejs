@@ -13,7 +13,7 @@
       <p id="rsvp-game-date" style="margin:.25rem 0"><strong>Date:</strong> <%= formatNiceDate(event.event_date) %></p>
       <p id="rsvp-game-time" style="margin:.25rem 0"><strong>Time:</strong> <%= formatTime12(event.start_time) %></p>
       <% if (event.location) { %>
-        <p id="rsvp-game-venue" style="margin:.25rem 0"><strong>Where:</strong> <%= event.location %></p>
+        <p id="rsvp-game-venue" style="margin:.25rem 0"><strong>Venue:</strong> <%= event.location %></p>
       <% } %>
       <% if (event.notes) { %>
         <p id="rsvp-event-notes" style="margin:.5rem 0 .25rem;white-space:pre-line"><%= event.notes %></p>
@@ -29,6 +29,8 @@
       </p>
     <% } else if (!open) { %>
       <p class="muted">This event has already happened.</p>
+    <% } else if (typeof invited !== 'undefined' && !invited) { %>
+      <p class="muted">You're not on the invite list for this event.</p>
     <% } else { %>
     <% var hasExtras = rsvp && ((rsvp.status === 'yes' && Number(rsvp.party_size) > 1) || (rsvp.message && String(rsvp.message).trim())); %>
     <form method="post" action="<%= base %>" id="rsvp-form" data-js-rsvp="1">

@@ -6,7 +6,7 @@
     <p id="event-summary">
       <strong>Date:</strong> <%= formatNiceDate(event.event_date) %><br />
       <strong>Time:</strong> <%= formatTime12(event.start_time) %><br />
-      <strong>Where:</strong> <%= event.location %><br />
+      <strong>Venue:</strong> <%= event.location %><br />
       <strong>RSVP by:</strong> <%= formatNiceDate(event.rsvp_deadline) %>
     </p>
     <% if (event.notes) { %><p style="white-space:pre-line"><%= event.notes %></p><% } %>
@@ -25,7 +25,7 @@
         <div class="stat unanswered"><div class="n"><%= tally.unanswered %></div><div class="l">No response</div></div>
       </div>
       <p class="muted">
-        <% if (invitedCount) { %>Invites sent to <%= invitedCount %> player<%= invitedCount === 1 ? '' : 's' %>.<% } else { %>No invites sent yet.<% } %>
+        <%= tally.rows.length %> invitee<%= tally.rows.length === 1 ? '' : 's' %>. <% if (invitedCount) { %>Invites emailed to <%= invitedCount %>.<% } else { %>No invites emailed yet.<% } %>
         <% if (!event.reminder_sent_at) { %> Automatic reminder: <%= formatNiceDate(reminderDate) %>, 10:00 AM.<% } else { %> Reminder sent.<% } %>
       </p>
       <div class="row-actions">
@@ -41,7 +41,7 @@
         <form method="post" action="/events/<%= event.id %>/cancel" id="cancel-event-form" onsubmit="return confirm(<%= JSON.stringify('Cancel ' + event.title + '? ' + (invitedCount ? invitedCount + ' invited player' + (invitedCount === 1 ? '' : 's') + ' will be emailed.' : 'No one has been invited yet.')) %>);">
           <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
           <label class="field">Optional reason
-            <input type="text" name="reason" maxlength="200" placeholder="e.g. The restaurant had to close" aria-label="Optional cancellation reason" />
+            <input type="text" name="reason" maxlength="200" placeholder="e.g. The venue fell through" aria-label="Optional cancellation reason" />
           </label>
           <div class="row-actions">
             <button type="submit" class="btn btn-danger" id="cancel-event-btn">Cancel this event</button>
@@ -49,23 +49,30 @@
         </form>
       </div>
     <% } %>
+    <% var canManage = event.status === 'scheduled' && !past; %>
     <h3 id="attendees" tabindex="-1">Who's coming</h3>
     <div class="attendees-wrap">
       <table id="attendees-table">
         <thead>
           <tr>
-            <th scope="col">Player</th>
+            <th scope="col">Invitee</th>
             <th class="col-center" scope="col">RSVP</th>
             <th class="col-center" scope="col">Party size</th>
             <th scope="col">Message</th>
-            <th scope="col"><span class="sr-only">Invite</span></th>
+            <th scope="col"><span class="sr-only">Actions</span></th>
           </tr>
         </thead>
         <tbody>
+          <% if (!tally.rows.length) { %>
+            <tr><td colspan="5" class="empty">No one is on the invite list.</td></tr>
+          <% } %>
           <% tally.rows.forEach(function (row) { %>
             <% var statusLabel = row.status === 'unanswered' ? '—' : row.status; %>
             <tr>
-              <td><%= row.player.name %></td>
+              <td>
+                <%= row.player.name %>
+                <% if (canManage && !row.invited) { %><br /><span class="muted" style="font-size:.8rem">Invite not emailed yet</span><% } %>
+              </td>
               <td class="col-center"><span class="rsvp-cell-text is-<%= row.status %>"><%= statusLabel %></span></td>
               <td class="col-center"><%= row.status === 'yes' ? row.coming : '—' %></td>
               <td>
@@ -75,10 +82,14 @@
                 <% } else { %>—<% } %>
               </td>
               <td class="col-actions">
-                <% if (event.status === 'scheduled' && !past) { %>
+                <% if (canManage) { %>
                   <form method="post" action="/events/<%= event.id %>/resend-invite/<%= row.player.id %>" class="resend-invite-form" onsubmit="return confirm(<%= JSON.stringify((row.invited ? 'Resend' : 'Send') + ' the invite for ' + event.title + ' to ' + row.player.name + '?') %>);">
                     <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
                     <button type="submit" class="btn btn-quiet btn-sm"><%= row.invited ? 'Resend invite' : 'Send invite' %></button>
+                  </form>
+                  <form method="post" action="/events/<%= event.id %>/invitees/remove/<%= row.player.id %>" class="resend-invite-form"<% if (row.invited) { %> onsubmit="return confirm(<%= JSON.stringify(row.player.name + ' was already emailed the invite. Remove them from ' + event.title + ' anyway? They won\'t get the reminder, change notices or a cancellation email.') %>);"<% } %>>
+                    <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+                    <button type="submit" class="btn btn-quiet btn-sm">Remove</button>
                   </form>
                 <% } %>
               </td>
@@ -87,6 +98,42 @@
         </tbody>
       </table>
     </div>
+
+    <% if (tally.notInvited && tally.notInvited.length) { %>
+      <h3 id="not-invited" style="margin-top:1.4rem">Not invited</h3>
+      <p class="muted" style="margin:.1rem 0 .4rem">These players aren't on this event's invite list and don't get any event emails.</p>
+      <div class="attendees-wrap">
+        <table id="not-invited-table">
+          <tbody>
+            <% tally.notInvited.forEach(function (row) { %>
+              <% var noEmail = !String(row.player.email || '').trim(); %>
+              <tr>
+                <td>
+                  <%= row.player.name %>
+                  <% if (noEmail) { %><span class="muted" style="font-size:.8rem"> · no email address</span><% } %>
+                  <% if (row.rsvp) { %><br /><span class="muted" style="font-size:.8rem">Answered <%= row.rsvp.status %> before being removed (not counted)</span><% } %>
+                </td>
+                <td class="col-actions">
+                  <% if (canManage && !noEmail) { %>
+                    <form method="post" action="/events/<%= event.id %>/invitees/add" class="resend-invite-form" onsubmit="return confirm(<%= JSON.stringify('Add ' + row.player.name + ' to ' + event.title + ' and email them the invite?') %>);">
+                      <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+                      <input type="hidden" name="player_id" value="<%= row.player.id %>" />
+                      <input type="hidden" name="send_invite" value="1" />
+                      <button type="submit" class="btn btn-secondary btn-sm">Add &amp; send invite</button>
+                    </form>
+                    <form method="post" action="/events/<%= event.id %>/invitees/add" class="resend-invite-form">
+                      <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+                      <input type="hidden" name="player_id" value="<%= row.player.id %>" />
+                      <button type="submit" class="btn btn-quiet btn-sm">Add without email</button>
+                    </form>
+                  <% } %>
+                </td>
+              </tr>
+            <% }) %>
+          </tbody>
+        </table>
+      </div>
+    <% } %>
   </div>
 </section>
 <%- include('../partials/footer') %>

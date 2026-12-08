@@ -470,7 +470,7 @@ function eventSubject(data) {
 
 function eventDetailsText(data) {
   let out = data.dateLabel + '\n' + data.timeLabel + '\n';
-  if (data.location) out += 'Where: ' + data.location + '\n';
+  if (data.location) out += 'Venue: ' + data.location + '\n';
   if (data.notes) out += '\n' + data.notes + '\n';
   if (data.deadlineLabel) out += '\nPlease RSVP by ' + data.deadlineLabel + '.\n';
   return out;
@@ -478,7 +478,7 @@ function eventDetailsText(data) {
 
 function eventDetailsHtml(data) {
   const rows = [escapeHtml(data.dateLabel), escapeHtml(data.timeLabel)];
-  if (data.location) rows.push('<strong>Where: ' + escapeHtml(data.location) + '</strong>');
+  if (data.location) rows.push('<strong>Venue: ' + escapeHtml(data.location) + '</strong>');
   return (
     '<p style="margin:0 0 16px;font-size:16px;line-height:1.55;color:#1a1a1a;">' + rows.join('<br>\n') + '</p>' +
     (data.notes

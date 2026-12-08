@@ -149,9 +149,10 @@ function eventBase(req) {
 
 router.get('/rsvp/:token/event/:eventId', loadEventContext, async (req, res, next) => {
   try {
+    const invited = await events.isInvitee(req.event, req.player.id);
     const choice = String(req.query.choice || '').toLowerCase();
     const open = req.event.status === 'scheduled' && !events.isPast(req.event);
-    if (['yes', 'no', 'maybe'].includes(choice) && open) {
+    if (['yes', 'no', 'maybe'].includes(choice) && open && invited) {
       await events.saveEventRsvp(req.player.id, req.event.id, { status: choice });
       return res.redirect(eventBase(req) + '?saved=1');
     }
@@ -162,6 +163,7 @@ router.get('/rsvp/:token/event/:eventId', loadEventContext, async (req, res, nex
       player: req.player,
       event: req.event,
       open,
+      invited,
       past: events.isPast(req.event),
       rsvp,
       token: req.params.token,
@@ -211,7 +213,8 @@ router.post('/rsvp/:token/event/:eventId', loadEventContext, auth.requireCsrf, a
 router.get('/rsvp/:token/event/:eventId/whos', loadEventContext, async (req, res, next) => {
   try {
     const rsvp = await events.getEventRsvp(req.player.id, req.event.id);
-    if (!rsvp && req.event.status === 'scheduled') {
+    const invited = await events.isInvitee(req.event, req.player.id);
+    if (!invited || (!rsvp && req.event.status === 'scheduled')) {
       req.flash('info', "Answer first, then you can see who's coming.");
       return res.redirect(eventBase(req));
     }

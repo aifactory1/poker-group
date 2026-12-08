@@ -65,7 +65,27 @@ router.get('/', async (req, res) => {
   });
 });
 
-router.get('/new', (req, res) => {
+async function pickerFor(event, query) {
+  const candidates = await events.eligiblePlayers();
+  const q = query || {};
+  const requery = Object.prototype.hasOwnProperty.call(q, 'invitees_present');
+  let checked;
+  if (requery) {
+    checked = new Set(svc.normalizePlayerIds(q.invitee_ids));
+  } else if (event) {
+    checked = new Set((await events.inviteeList(event)).map((p) => Number(p.id)));
+  } else {
+    checked = new Set(candidates.map((p) => Number(p.id)));
+  }
+  const emailed = event ? await events.emailedIds(event.id) : new Set();
+  return {
+    candidates,
+    checkedIds: [...checked],
+    emailedIds: [...emailed],
+  };
+}
+
+router.get('/new', async (req, res) => {
   res.render('admin/event-form', {
     title: 'New event',
     nav: 'events',
@@ -73,22 +93,29 @@ router.get('/new', (req, res) => {
     event: null,
     values: { ...formDefaults(), ...pick(req.query) },
     hasInvites: false,
+    picker: await pickerFor(null, req.query),
     formatNiceDate,
   });
 });
 
 function pick(src) {
   const out = {};
-  for (const k of ['title', 'event_date', 'start_time', 'location', 'notes', 'rsvp_deadline']) {
+  for (const k of ['title', 'event_date', 'start_time', 'location', 'notes', 'rsvp_deadline', 'invitees_present']) {
     if (src && src[k] != null) out[k] = String(src[k]);
   }
+  if (src && src.invitee_ids != null) out.invitee_ids = [].concat(src.invitee_ids).map(String);
   return out;
+}
+
+function inviteeIdsFrom(body) {
+  if (!body || !body.invitees_present) return undefined;
+  return svc.normalizePlayerIds(body.invitee_ids);
 }
 
 router.post('/', async (req, res) => {
   try {
     const sendInvites = flag(req.body.send_invites);
-    const { event, invites } = await events.createEvent(req.body, { sendInvites });
+    const { event, invites } = await events.createEvent(req.body, { sendInvites, inviteeIds: inviteeIdsFrom(req.body) });
     req.flash(
       'ok',
       invites
@@ -107,6 +134,7 @@ router.get('/:id', loadEvent, async (req, res) => {
   const event = req.event;
   const tally = await events.tallyForEvent(event);
   const invitedCount = tally.rows.filter((r) => r.invited).length;
+  const addable = (tally.notInvited || []).filter((r) => String(r.player.email || '').trim());
   res.render('admin/event-detail', {
     title: event.title,
     nav: 'events',
@@ -114,6 +142,7 @@ router.get('/:id', loadEvent, async (req, res) => {
     tally,
     invitedCount,
     uninvited: event.status === 'scheduled' ? await events.countUninvited(event.id) : 0,
+    addable,
     reminderDate: events.reminderDate(event),
     past: events.isPast(event),
     formatNiceDate,
@@ -134,13 +163,17 @@ router.get('/:id/edit', loadEvent, async (req, res) => {
     event,
     values: { ...formDefaults(), ...event, ...pick(req.query) },
     hasInvites: await events.hasInvites(event.id),
+    picker: await pickerFor(event, req.query),
     formatNiceDate,
   });
 });
 
 router.post('/:id', loadEvent, async (req, res) => {
   try {
-    const result = await events.updateEvent(req.event.id, req.body, { notifyChange: flag(req.body.notify_change) });
+    const result = await events.updateEvent(req.event.id, req.body, {
+      notifyChange: flag(req.body.notify_change),
+      inviteeIds: inviteeIdsFrom(req.body),
+    });
     let msg = 'Event saved.';
     if (result.notified) {
       msg = withDelivery('Event saved. Change notice sent to ' + result.notified.count + ' player' + (result.notified.count === 1 ? '' : 's') + '.', result.notified.delivery);
@@ -173,6 +206,31 @@ router.post('/:id/resend-invite/:playerId', loadEvent, async (req, res) => {
   try {
     const result = await events.resendEventInvite(req.event.id, req.params.playerId);
     req.flash('ok', 'Invite sent to ' + result.player.name + '.');
+  } catch (err) {
+    req.flash('error', err.message);
+  }
+  res.redirect('/events/' + req.event.id + '#attendees');
+});
+
+router.post('/:id/invitees/add', loadEvent, async (req, res) => {
+  try {
+    const { player } = await events.addInvitee(req.event.id, req.body.player_id);
+    if (flag(req.body.send_invite)) {
+      await events.resendEventInvite(req.event.id, player.id);
+      req.flash('ok', player.name + ' was added and sent the invite.');
+    } else {
+      req.flash('ok', player.name + ' was added to the invite list. No email sent.');
+    }
+  } catch (err) {
+    req.flash('error', err.message);
+  }
+  res.redirect('/events/' + req.event.id + '#attendees');
+});
+
+router.post('/:id/invitees/remove/:playerId', loadEvent, async (req, res) => {
+  try {
+    const { player } = await events.removeInvitee(req.event.id, req.params.playerId);
+    req.flash('ok', player.name + ' was removed from the invite list.');
   } catch (err) {
     req.flash('error', err.message);
   }

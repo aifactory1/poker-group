@@ -508,3 +508,45 @@
     if (ev.persisted) restoreScroll();
   });
 })();
+
+  // Special events: invitee checklist on the create/edit form.
+  var inviteePicker = document.getElementById('invitee-picker');
+  if (inviteePicker) {
+    var inviteeBoxes = function () {
+      return Array.prototype.slice.call(inviteePicker.querySelectorAll('input[name="invitee_ids"]'));
+    };
+    var inviteeCount = document.getElementById('invitee-count');
+    var updateInviteeCount = function () {
+      if (!inviteeCount) return;
+      var all = inviteeBoxes();
+      var n = all.filter(function (b) { return b.checked; }).length;
+      inviteeCount.textContent = n + ' of ' + all.length + ' selected';
+    };
+    var allBtn = document.getElementById('invitee-select-all');
+    var noneBtn = document.getElementById('invitee-select-none');
+    if (allBtn) allBtn.addEventListener('click', function () {
+      inviteeBoxes().forEach(function (b) { b.checked = true; });
+      updateInviteeCount();
+    });
+    if (noneBtn) noneBtn.addEventListener('click', function () {
+      inviteeBoxes().forEach(function (b) { b.checked = false; });
+      updateInviteeCount();
+    });
+    inviteeBoxes().forEach(function (b) { b.addEventListener('change', updateInviteeCount); });
+    updateInviteeCount();
+
+    // Confirm removing someone who was already emailed the invite.
+    var eventForm = document.getElementById('event-form');
+    if (eventForm) {
+      eventForm.addEventListener('submit', function (ev) {
+        var removed = inviteeBoxes().filter(function (b) {
+          return !b.checked && b.getAttribute('data-emailed') === '1';
+        }).map(function (b) { return b.getAttribute('data-name'); });
+        if (!removed.length) return;
+        var msg = 'Already emailed the invite: ' + removed.join(', ') + '. Remove ' +
+          (removed.length === 1 ? 'them' : 'these players') +
+          ' from the invite list anyway? They won\'t get the reminder, change notices or a cancellation email.';
+        if (!window.confirm(msg)) ev.preventDefault();
+      });
+    }
+  }

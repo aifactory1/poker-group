@@ -119,8 +119,8 @@ function cleanInput(input, { existing, now }) {
   if (title.length > 100) throw httpError('The title is too long (100 characters max).');
   if (!isIsoDate(date)) throw httpError('Pick a date for the event.');
   if (!isHHMM(time)) throw httpError('Pick a start time for the event.');
-  if (!location) throw httpError('Add a location or address.');
-  if (location.length > 300) throw httpError('The location is too long (300 characters max).');
+  if (!location) throw httpError('Add a venue.');
+  if (location.length > 300) throw httpError('The venue is too long (300 characters max).');
   if (notes.length > 1000) throw httpError('The notes are too long (1000 characters max).');
   const today = todayISO(now);
   const dateChanged = !existing || existing.event_date !== date || existing.start_time !== time;
@@ -139,7 +139,7 @@ function cleanInput(input, { existing, now }) {
   return { title, event_date: date, start_time: time, location, notes, rsvp_deadline: deadline };
 }
 
-async function createEvent(input, { sendInvites = false, now = new Date() } = {}) {
+async function createEvent(input, { sendInvites = false, inviteeIds, now = new Date() } = {}) {
   const v = cleanInput(input, { existing: null, now });
   const ts = nowIso();
   const res = await getDb().run(
@@ -149,6 +149,9 @@ async function createEvent(input, { sendInvites = false, now = new Date() } = {}
   );
   const event = await getEvent(res.lastInsertRowid);
   await notify.log('event_created', { eventId: event.id, title: event.title, event_date: event.event_date });
+  if (inviteeIds !== undefined && inviteeIds !== null) {
+    await replaceInvitees(event.id, normalizeIds(inviteeIds));
+  }
   let invites = null;
   if (sendInvites) invites = await sendEventInvites(event.id, { now });
   return { event: await getEvent(event.id), invites };
@@ -163,19 +166,108 @@ function describeChanges(before, after) {
     changes.push('Time: ' + formatTime12(before.start_time) + ' → ' + formatTime12(after.start_time));
   }
   if (before.location !== after.location) {
-    changes.push('Location: ' + (before.location || 'not set') + ' → ' + after.location);
+    changes.push('Venue: ' + (before.location || 'not set') + ' → ' + after.location);
   }
   return changes;
 }
 
+async function eligiblePlayers() {
+  return (await svc.listPlayers({ includeInactive: false })).filter(hasEmail);
+}
+
+function idsOf(rows) {
+  return new Set((rows || []).map((r) => Number(r.player_id)));
+}
+
+async function selectedIds(eventId) {
+  return idsOf(await getDb().all('SELECT player_id FROM event_invitees WHERE event_id = ?', [eventId]));
+}
+
+async function emailedIds(eventId) {
+  return idsOf(await getDb().all('SELECT player_id FROM event_invites WHERE event_id = ?', [eventId]));
+}
+
+/** Players on the event's invite list: the explicit selection, or everyone eligible for legacy events. */
+async function inviteeList(event) {
+  const eligible = await eligiblePlayers();
+  if (!Number(event.invitees_customized)) return eligible;
+  const ids = await selectedIds(event.id);
+  return eligible.filter((p) => ids.has(Number(p.id)));
+}
+
+/** Invitees who have actually been sent the invite. Change notices and cancellations go to these. */
 async function invitedPlayers(eventId) {
-  const rows = await getDb().all(
-    `SELECT p.* FROM event_invites i JOIN players p ON p.id = i.player_id
-     WHERE i.event_id = ? AND p.active = 1
-     ORDER BY lower(p.name), p.id`,
-    [eventId]
+  const event = await getEvent(eventId);
+  if (!event) return [];
+  const sent = await emailedIds(eventId);
+  return (await inviteeList(event)).filter((p) => sent.has(Number(p.id)));
+}
+
+function normalizeIds(raw) {
+  return svc.normalizePlayerIds(raw).map(Number);
+}
+
+async function replaceInvitees(eventId, ids) {
+  const eligible = new Set((await eligiblePlayers()).map((p) => Number(p.id)));
+  const wanted = new Set(ids.filter((id) => eligible.has(id)));
+  const db = getDb();
+  const current = await selectedIds(eventId);
+  for (const id of current) {
+    if (!wanted.has(id)) await db.run('DELETE FROM event_invitees WHERE event_id = ? AND player_id = ?', [eventId, id]);
+  }
+  const ts = nowIso();
+  for (const id of wanted) {
+    if (!current.has(id)) {
+      await db.run(
+        `INSERT INTO event_invitees (event_id, player_id, created_at) VALUES (?, ?, ?)
+         ON CONFLICT (event_id, player_id) DO NOTHING`,
+        [eventId, id, ts]
+      );
+    }
+  }
+  await db.run('UPDATE events SET invitees_customized = 1, updated_at = ? WHERE id = ?', [ts, eventId]);
+}
+
+async function isInvitee(event, playerId) {
+  return (await inviteeList(event)).some((p) => Number(p.id) === Number(playerId));
+}
+
+/** Add one player to the invite list (without emailing them). */
+async function addInvitee(eventId, playerId, { now = new Date() } = {}) {
+  const event = await getEvent(eventId);
+  assertOpen(event, now);
+  const player = await svc.getPlayer(playerId);
+  if (!player) throw httpError('Player not found.', 404);
+  if (!Number(player.active)) throw httpError(player.name + ' is not an active player.');
+  if (!hasEmail(player)) throw httpError(player.name + ' has no email address.');
+  if (await isInvitee(event, player.id)) throw httpError(player.name + ' is already on the invite list.');
+  const current = (await inviteeList(event)).map((p) => Number(p.id));
+  await replaceInvitees(event.id, current.concat([Number(player.id)]));
+  return { player, event: await getEvent(event.id) };
+}
+
+/** Take one player off the invite list. Sends nothing. Their earlier RSVP is kept but not counted. */
+async function removeInvitee(eventId, playerId, { now = new Date() } = {}) {
+  const event = await getEvent(eventId);
+  assertOpen(event, now);
+  const player = await svc.getPlayer(playerId);
+  if (!player) throw httpError('Player not found.', 404);
+  if (!(await isInvitee(event, player.id))) throw httpError(player.name + ' is not on the invite list.');
+  const wasEmailed = (await emailedIds(event.id)).has(Number(player.id));
+  const keep = (await inviteeList(event)).map((p) => Number(p.id)).filter((id) => id !== Number(player.id));
+  await replaceInvitees(event.id, keep);
+  await getDb().run(
+    'UPDATE event_rsvps SET message_notify_pending_at = NULL WHERE event_id = ? AND player_id = ?',
+    [event.id, player.id]
   );
-  return (rows || []).filter(hasEmail);
+  await notify.log('event_invitee_removed', {
+    eventId: event.id,
+    title: event.title,
+    playerId: player.id,
+    playerName: player.name,
+    wasEmailed,
+  });
+  return { player, wasEmailed, event: await getEvent(event.id) };
 }
 
 async function hasInvites(eventId) {
@@ -183,7 +275,7 @@ async function hasInvites(eventId) {
   return Number((row && (row.n != null ? row.n : row.count)) || 0) > 0;
 }
 
-async function updateEvent(id, input, { notifyChange = false, now = new Date() } = {}) {
+async function updateEvent(id, input, { notifyChange = false, inviteeIds, now = new Date() } = {}) {
   const before = await getEvent(id);
   if (!before) throw httpError('Event not found.', 404);
   if (before.status === 'cancelled') throw httpError('This event is cancelled and can no longer be edited.');
@@ -194,6 +286,9 @@ async function updateEvent(id, input, { notifyChange = false, now = new Date() }
      WHERE id = ?`,
     [v.title, v.event_date, v.start_time, v.location, v.notes, v.rsvp_deadline, nowIso(), before.id]
   );
+  if (inviteeIds !== undefined && inviteeIds !== null) {
+    await replaceInvitees(before.id, normalizeIds(inviteeIds));
+  }
   const event = await getEvent(before.id);
   const changes = describeChanges(before, event);
   let notified = null;
@@ -238,15 +333,12 @@ function assertOpen(event, now) {
   if (isPast(event, now)) throw httpError('This event has already happened.');
 }
 
-/** Invite every active player with an email who has not been invited to this event yet. */
+/** Email the invite to every invitee who has not been sent it yet. */
 async function sendEventInvites(eventId, { now = new Date() } = {}) {
   const event = await getEvent(eventId);
   assertOpen(event, now);
-  const players = (await svc.listPlayers({ includeInactive: false })).filter(hasEmail);
-  const already = new Set(
-    (await getDb().all('SELECT player_id FROM event_invites WHERE event_id = ?', [event.id]))
-      .map((r) => Number(r.player_id))
-  );
+  const players = await inviteeList(event);
+  const already = await emailedIds(event.id);
   const todo = players.filter((p) => !already.has(Number(p.id)));
   const st = await svc.getSettings();
   const records = [];
@@ -260,12 +352,10 @@ async function sendEventInvites(eventId, { now = new Date() } = {}) {
 }
 
 async function countUninvited(eventId) {
-  const players = (await svc.listPlayers({ includeInactive: false })).filter(hasEmail);
-  const already = new Set(
-    (await getDb().all('SELECT player_id FROM event_invites WHERE event_id = ?', [eventId]))
-      .map((r) => Number(r.player_id))
-  );
-  return players.filter((p) => !already.has(Number(p.id))).length;
+  const event = await getEvent(eventId);
+  if (!event) return 0;
+  const already = await emailedIds(eventId);
+  return (await inviteeList(event)).filter((p) => !already.has(Number(p.id))).length;
 }
 
 async function resendEventInvite(eventId, playerId, { now = new Date() } = {}) {
@@ -275,6 +365,7 @@ async function resendEventInvite(eventId, playerId, { now = new Date() } = {}) {
   if (!player) throw httpError('Player not found.', 404);
   if (!Number(player.active)) throw httpError(player.name + ' is not an active player.');
   if (!hasEmail(player)) throw httpError(player.name + ' has no email address.');
+  if (!(await isInvitee(event, player.id))) throw httpError(player.name + ' is not on the invite list for this event.');
   const record = await sendEventInviteEmail(player, event, undefined, now);
   const delivery = notify.deliveryCounts([record]);
   await notify.log('event_invite_resend', {
@@ -369,6 +460,7 @@ async function saveEventRsvp(playerId, eventId, { status, party_size, message, m
   if (isPast(event, now)) throw httpError('This event has already happened');
   const player = await svc.getPlayer(playerId);
   if (!player) throw httpError('Player not found', 404);
+  if (!(await isInvitee(event, playerId))) throw httpError("You're not on the invite list for this event");
   const existing = await getEventRsvp(playerId, event.id);
   let party = party_size != null
     ? Math.max(1, Number(party_size) || 1)
@@ -428,18 +520,27 @@ async function tallyForEvent(event, players) {
   let no = 0;
   let maybe = 0;
   let unanswered = 0;
-  const invited = new Set(
-    event
-      ? (await getDb().all('SELECT player_id FROM event_invites WHERE event_id = ?', [event.id]))
-          .map((r) => Number(r.player_id))
-      : []
-  );
-  const rows = list.map((p) => {
+  const invited = event ? await emailedIds(event.id) : new Set();
+  const selected = event ? new Set((await inviteeList(event)).map((p) => Number(p.id))) : new Set();
+  const notInvited = [];
+  const rows = [];
+  for (const p of list) {
     const r = byPlayer.get(Number(p.id));
     const wasInvited = invited.has(Number(p.id));
+    if (!selected.has(Number(p.id))) {
+      notInvited.push({
+        player: p,
+        rsvp: r || null,
+        status: r && r.status ? r.status : 'unanswered',
+        coming: svc.partyFor(r),
+        invited: wasInvited,
+      });
+      continue;
+    }
     if (!r || !r.status) {
       unanswered++;
-      return { player: p, rsvp: null, status: 'unanswered', coming: 0, invited: wasInvited };
+      rows.push({ player: p, rsvp: null, status: 'unanswered', coming: 0, invited: wasInvited });
+      continue;
     }
     if (r.status === 'yes') {
       yesPlayers++;
@@ -447,9 +548,9 @@ async function tallyForEvent(event, players) {
     } else if (r.status === 'no') no++;
     else if (r.status === 'maybe') maybe++;
     else unanswered++;
-    return { player: p, rsvp: r, status: r.status, coming: svc.partyFor(r), invited: wasInvited };
-  });
-  return { yesPeople, yesPlayers, no, maybe, unanswered, rows };
+    rows.push({ player: p, rsvp: r, status: r.status, coming: svc.partyFor(r), invited: wasInvited });
+  }
+  return { yesPeople, yesPlayers, no, maybe, unanswered, rows, notInvited };
 }
 
 async function publicEventWhos(event) {
@@ -648,6 +749,12 @@ module.exports = {
   saveEventRsvp,
   tallyForEvent,
   publicEventWhos,
+  eligiblePlayers,
+  inviteeList,
+  isInvitee,
+  addInvitee,
+  removeInvitee,
+  emailedIds,
   runEventReminderJob,
   runPendingEventMessageNotifyJob,
   runEventJobs,

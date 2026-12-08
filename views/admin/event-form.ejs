@@ -15,8 +15,8 @@
           <input type="time" name="start_time" id="event-time" required value="<%= values.start_time %>" />
         </label>
       </div>
-      <label class="field">Location or address
-        <input type="text" name="location" id="event-location" maxlength="300" required placeholder="Restaurant name and address" value="<%= values.location %>" />
+      <label class="field">Venue
+        <input type="text" name="location" id="event-location" maxlength="300" required placeholder="Venue name or someone's home, plus address" value="<%= values.location %>" />
       </label>
       <label class="field">Notes <span class="hint">Optional. Shown in the invite and on the RSVP page.</span>
         <textarea name="notes" id="event-notes" rows="3" maxlength="1000"><%= values.notes %></textarea>
@@ -25,15 +25,41 @@
         <input type="date" name="rsvp_deadline" id="event-deadline" value="<%= values.rsvp_deadline %>" />
         <span class="hint">Leave blank to use 7 days before the event. A reminder goes out about 2 days before the event, or the day before this date if that comes sooner.</span>
       </label>
+      <fieldset class="invitee-picker" id="invitee-picker" style="border:0;padding:0;margin:0 0 1rem">
+        <legend style="font-weight:600;font-size:.9rem;color:var(--ink-soft);padding:0">Who to invite</legend>
+        <input type="hidden" name="invitees_present" value="1" />
+        <p class="muted" style="margin:.2rem 0 .3rem">Everyone is selected by default. Uncheck anyone who shouldn't be invited, like someone who's out of town.</p>
+        <% if (!picker.candidates.length) { %>
+          <p class="empty">No active players with an email address.</p>
+        <% } else { %>
+        <div class="announce-pick-tools">
+          <button type="button" id="invitee-select-all">Select all</button>
+          <button type="button" id="invitee-select-none">Select none</button>
+        </div>
+        <ul class="check-list announce-pick">
+          <% picker.candidates.forEach(function (p) { %>
+            <% var on = picker.checkedIds.indexOf(Number(p.id)) !== -1; %>
+            <% var mailed = picker.emailedIds.indexOf(Number(p.id)) !== -1; %>
+            <li>
+              <label>
+                <input type="checkbox" name="invitee_ids" value="<%= p.id %>" data-name="<%= p.name %>" data-emailed="<%= mailed ? '1' : '0' %>" <%= on ? 'checked' : '' %> />
+                <%= p.name %><% if (mailed) { %> <span class="muted" style="font-weight:500">· invite emailed</span><% } %>
+              </label>
+            </li>
+          <% }) %>
+        </ul>
+        <p class="muted" id="invitee-count" aria-live="polite"></p>
+        <% } %>
+      </fieldset>
       <% if (mode === 'new') { %>
         <label style="display:flex;gap:.5rem;align-items:center;margin:.5rem 0 1rem;font-weight:600">
           <input type="checkbox" name="send_invites" value="1" id="event-send-invites" checked />
-          Email the invite to all players now
+          Email the invite to the selected players now
         </label>
       <% } else if (hasInvites) { %>
         <label style="display:flex;gap:.5rem;align-items:center;margin:.5rem 0 1rem;font-weight:600">
           <input type="checkbox" name="notify_change" value="1" id="event-notify-change" />
-          <span>Notify players of the change<br /><span class="muted" style="font-weight:500">Only sent if the date, time or location changed.</span></span>
+          <span>Notify players of the change<br /><span class="muted" style="font-weight:500">Only sent if the date, time or venue changed, and only to invitees who were emailed.</span></span>
         </label>
       <% } %>
       <div class="row-actions">

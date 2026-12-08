@@ -90,7 +90,7 @@ describe('special events', () => {
     await assert.rejects(() => events.createEvent({ ...EVENT, title: ' ' }, { now: NOW }), /title/i);
     await assert.rejects(() => events.createEvent({ ...EVENT, event_date: '' }, { now: NOW }), /date/i);
     await assert.rejects(() => events.createEvent({ ...EVENT, start_time: '' }, { now: NOW }), /time/i);
-    await assert.rejects(() => events.createEvent({ ...EVENT, location: '' }, { now: NOW }), /location/i);
+    await assert.rejects(() => events.createEvent({ ...EVENT, location: '' }, { now: NOW }), /venue/i);
     await assert.rejects(() => events.createEvent({ ...EVENT, event_date: '2026-01-04' }, { now: NOW }), /past/i);
     await assert.rejects(
       () => events.createEvent({ ...EVENT, rsvp_deadline: '2026-01-20' }, { now: NOW }),
@@ -126,7 +126,7 @@ describe('special events', () => {
     assert.equal(aliceMail.subject, 'Quarterly Dinner: Thu Jan 15, 6:30 PM — can you make it?');
     assert.match(aliceMail.text, /Special event/);
     assert.match(aliceMail.text, /separate from the Monday game/);
-    assert.match(aliceMail.text, /Where: Mastro's/);
+    assert.match(aliceMail.text, /Venue: Mastro's/);
     assert.match(aliceMail.text, /Parking in the back/);
     const base = svc.rsvpUrl(alice) + '/event/' + event.id;
     assert.ok(aliceMail.text.includes(base + '?choice=yes'));
@@ -333,7 +333,7 @@ describe('special events', () => {
     const updates = (await emailLogs('event_update')).slice(before);
     assert.equal(updates.length, loud.notified.count);
     assert.equal(updates[0].subject, 'Updated: Quarterly Dinner: Thu Jan 15, 7:00 PM — details changed');
-    assert.match(updates[0].text, /Location: Mastro's.* → Different Place, Tempe/);
+    assert.match(updates[0].text, /Venue: Mastro's.* → Different Place, Tempe/);
     assert.ok(!updates.some((p) => p.to === 'dan.events@gmail.com'));
 
     // Changing only the notes is not a notifiable change.
@@ -567,7 +567,7 @@ describe('special events over HTTP', () => {
   it('creates an event from the form and sends invites', async () => {
     let page = await admin.get('/events/new');
     assert.equal(page.res.status, 200);
-    assert.match(page.text, /Email the invite to all players now/);
+    assert.match(page.text, /Email the invite to the selected players now/);
     const { res } = await admin.post('/events', {
       _csrf: csrfFrom(page.text),
       title: 'Summer Dinner',
@@ -597,7 +597,7 @@ describe('special events over HTTP', () => {
     const { res } = await admin.post('/events', { _csrf: csrfFrom(page.text), title: 'No place', event_date: future, start_time: '18:00', location: '', notes: '', rsvp_deadline: '' });
     assert.match(res.headers.get('location'), /^\/events\/new\?.*title=No\+place/);
     const form = await admin.get(res.headers.get('location'));
-    assert.match(form.text, /Add a location or address/);
+    assert.match(form.text, /Add a venue/);
     assert.match(form.text, /value="No place"/);
   });
 
@@ -734,5 +734,298 @@ describe('special events over HTTP', () => {
   it('rejects event POSTs without a CSRF token', async () => {
     const { res } = await admin.post('/events/' + eventId + '/cancel', { reason: 'x' });
     assert.equal(res.status, 403);
+  });
+});
+
+describe('special events: picking who to invite', () => {
+  let a;
+  let b;
+  let c;
+  let d;
+
+  before(async () => {
+    for (const key of ENV_KEYS) delete process.env[key];
+    await openTestDatabase();
+    await seed();
+    // Seed players are @example.com; use real-looking addresses for the selection tests.
+    await getDb().run("UPDATE players SET active = 0 WHERE email LIKE '%@example.com'");
+    a = await svc.createPlayer({ name: 'Ann', email: 'ann.pick@gmail.com' });
+    b = await svc.createPlayer({ name: 'Ben', email: 'ben.pick@gmail.com' });
+    c = await svc.createPlayer({ name: 'Cal', email: 'cal.pick@gmail.com' });
+    d = await svc.createPlayer({ name: 'Dee', email: 'dee.pick@gmail.com' });
+  });
+
+  after(async () => {
+    await closeTestDatabase();
+  });
+
+  function forEvent(kind, eventId) {
+    return emailLogs(kind).then((rows) => rows.filter((p) => p.meta.eventId === eventId && p.meta.kind === kind));
+  }
+
+  let ev;
+
+  it('invites only the selected players, and the roster separates the rest', async () => {
+    const { event, invites } = await events.createEvent(
+      { ...EVENT, title: 'Pick Dinner', event_date: '2026-06-18', rsvp_deadline: '2026-06-17' },
+      { sendInvites: true, inviteeIds: [a.id, String(b.id)], now: NOW }
+    );
+    ev = event;
+    assert.equal(Number(event.invitees_customized), 1);
+    assert.equal(invites.count, 2);
+    const sent = (await forEvent('event_invite', event.id)).map((p) => p.to).sort();
+    assert.deepEqual(sent, ['ann.pick@gmail.com', 'ben.pick@gmail.com']);
+    const t = await events.tallyForEvent(event);
+    assert.deepEqual(t.rows.map((r) => r.player.name).sort(), ['Ann', 'Ben']);
+    assert.deepEqual(t.notInvited.map((r) => r.player.name).sort(), ['Cal', 'Dee']);
+    assert.equal(t.unanswered, 2);
+    assert.equal(await events.countUninvited(event.id), 0, 'nobody selected is waiting for an invite');
+  });
+
+  it('a player who was not invited cannot RSVP', async () => {
+    await assert.rejects(
+      () => events.saveEventRsvp(c.id, ev.id, { status: 'yes', now: NOW }),
+      /not on the invite list/
+    );
+    await assert.rejects(() => events.resendEventInvite(ev.id, c.id, { now: NOW }), /not on the invite list/);
+  });
+
+  it('sends the reminder, change notice and cancellation only to selected invitees who were emailed', async () => {
+    await events.saveEventRsvp(a.id, ev.id, { status: 'yes', now: NOW });
+    const upd = await events.updateEvent(
+      ev.id,
+      { ...EVENT, title: 'Pick Dinner', event_date: '2026-06-18', rsvp_deadline: '2026-06-17', start_time: '19:00' },
+      { notifyChange: true, now: NOW }
+    );
+    assert.equal(upd.notified.count, 2);
+    assert.deepEqual((await forEvent('event_update', ev.id)).map((p) => p.to).sort(), ['ann.pick@gmail.com', 'ben.pick@gmail.com']);
+
+    // Reminder day: 2026-06-16 (2 days before) vs day before deadline 2026-06-16.
+    const rem = await events.runEventReminderJob(phx('2026-06-16T10:00'));
+    assert.ok(rem.sent >= 1);
+    assert.deepEqual((await forEvent('event_reminder', ev.id)).map((p) => p.to).sort(), ['ann.pick@gmail.com', 'ben.pick@gmail.com']);
+
+    const cancel = await events.cancelEvent(ev.id, { now: NOW });
+    assert.equal(cancel.count, 2);
+    assert.deepEqual((await forEvent('event_cancel', ev.id)).map((p) => p.to).sort(), ['ann.pick@gmail.com', 'ben.pick@gmail.com']);
+  });
+
+  it('adds someone later and sends them the invite; removes people with or without an emailed invite', async () => {
+    const { event } = await events.createEvent(
+      { ...EVENT, title: 'Later Dinner', event_date: '2026-07-16', rsvp_deadline: '2026-07-15' },
+      { sendInvites: true, inviteeIds: [a.id], now: NOW }
+    );
+    const added = await events.addInvitee(event.id, c.id, { now: NOW });
+    assert.equal(added.player.id, c.id);
+    await assert.rejects(() => events.addInvitee(event.id, c.id, { now: NOW }), /already on the invite list/);
+    let t = await events.tallyForEvent(event);
+    const cal = t.rows.find((r) => r.player.name === 'Cal');
+    assert.ok(cal);
+    assert.equal(cal.invited, false, 'added but not emailed yet');
+    assert.equal(await events.countUninvited(event.id), 1);
+
+    const sentLater = await events.sendEventInvites(event.id, { now: NOW });
+    assert.equal(sentLater.count, 1);
+    const inviteTos = (await forEvent('event_invite', event.id)).map((p) => p.to).sort();
+    assert.deepEqual(inviteTos, ['ann.pick@gmail.com', 'cal.pick@gmail.com']);
+
+    // Ben was never emailed: remove quietly.
+    await events.addInvitee(event.id, b.id, { now: NOW });
+    const rmBen = await events.removeInvitee(event.id, b.id, { now: NOW });
+    assert.equal(rmBen.wasEmailed, false);
+    // Cal was emailed: removal allowed, flagged as emailed, sends nothing.
+    const before = (await emailLogs('event_')).length;
+    const rmCal = await events.removeInvitee(event.id, c.id, { now: NOW });
+    assert.equal(rmCal.wasEmailed, true);
+    assert.equal((await emailLogs('event_')).length, before, 'removing sends no email');
+
+    t = await events.tallyForEvent(event);
+    assert.deepEqual(t.rows.map((r) => r.player.name), ['Ann']);
+    assert.ok(t.notInvited.some((r) => r.player.name === 'Cal'));
+
+    const cancel = await events.cancelEvent(event.id, { now: NOW });
+    assert.equal(cancel.count, 1);
+    assert.deepEqual((await forEvent('event_cancel', event.id)).map((p) => p.to), ['ann.pick@gmail.com']);
+  });
+
+  it('selecting nobody sends nothing, and editing the list changes who gets later emails', async () => {
+    const { event, invites } = await events.createEvent(
+      { ...EVENT, title: 'Nobody Dinner', event_date: '2026-08-13', rsvp_deadline: '2026-08-12' },
+      { sendInvites: true, inviteeIds: [], now: NOW }
+    );
+    assert.equal(invites.count, 0);
+    await events.updateEvent(
+      event.id,
+      { ...EVENT, title: 'Nobody Dinner', event_date: '2026-08-13', rsvp_deadline: '2026-08-12' },
+      { inviteeIds: [d.id], now: NOW }
+    );
+    const res = await events.sendEventInvites(event.id, { now: NOW });
+    assert.equal(res.count, 1);
+    assert.deepEqual((await forEvent('event_invite', event.id)).map((p) => p.to), ['dee.pick@gmail.com']);
+  });
+
+  it('events created before invitee selection still include every active player with an email', async () => {
+    const { event } = await events.createEvent(
+      { ...EVENT, title: 'Legacy Dinner', event_date: '2026-09-10', rsvp_deadline: '2026-09-09' },
+      { sendInvites: false, now: NOW }
+    );
+    assert.equal(Number(event.invitees_customized), 0);
+    assert.equal((await events.inviteeList(event)).length, 4);
+  });
+
+  it('venue wording replaces location and restaurant', async () => {
+    const built = mail.eventInvite({
+      title: 'X', whenShort: 'Thu Jan 15, 6:30 PM', dateLabel: 'd', timeLabel: 't', location: 'Somewhere',
+    });
+    assert.match(built.text, /Venue: Somewhere/);
+    assert.doesNotMatch(built.text + built.html, /Where:|Location|restaurant/i);
+  });
+});
+
+describe('special events: invitee checklist over HTTP', () => {
+  const admin = new Client();
+  let p1;
+  let p2;
+  let p3;
+  let eventId;
+
+  before(async () => {
+    for (const key of ENV_KEYS) delete process.env[key];
+    await openTestDatabase();
+    require('../src/config').config.adminPassword = 'test-password-123';
+    await seed();
+    await getDb().run("UPDATE players SET active = 0 WHERE email LIKE '%@example.com'");
+    p1 = await svc.createPlayer({ name: 'Pat', email: 'pat.http@gmail.com' });
+    p2 = await svc.createPlayer({ name: 'Quinn', email: 'quinn.http@gmail.com' });
+    p3 = await svc.createPlayer({ name: 'Rob', email: 'rob.http@gmail.com' });
+    const app = createApp();
+    await new Promise((resolve) => { server = app.listen(0, '127.0.0.1', resolve); });
+    base = 'http://127.0.0.1:' + server.address().port;
+    const page = await admin.get('/login');
+    await admin.post('/login', { _csrf: csrfFrom(page.text), email: 'eric@example.com', password: 'test-password-123', next: '/' });
+  });
+
+  after(async () => {
+    if (server) await new Promise((r) => server.close(r));
+    await closeTestDatabase();
+  });
+
+  it('shows the checklist, all checked, with Select all / Select none and a Venue field', async () => {
+    const page = await admin.get('/events/new');
+    assert.equal(page.res.status, 200);
+    assert.match(page.text, /Who to invite/);
+    assert.match(page.text, /id="invitee-select-all"/);
+    assert.match(page.text, /id="invitee-select-none"/);
+    const boxes = page.text.match(/<input type="checkbox" name="invitee_ids"[^>]*>/g) || [];
+    assert.equal(boxes.length, 3);
+    assert.ok(boxes.every((b) => / checked/.test(b)));
+    assert.match(page.text, /<label class="field">Venue/);
+    assert.match(page.text, /Venue name or someone's home/);
+    assert.doesNotMatch(page.text, /restaurant/i);
+  });
+
+  it('creates with a subset selected and emails only them', async () => {
+    const page = await admin.get('/events/new');
+    const { res } = await admin.post('/events', {
+      _csrf: csrfFrom(page.text),
+      title: 'Subset Dinner',
+      event_date: '2099-07-16',
+      start_time: '18:30',
+      location: 'Quinn\'s house',
+      notes: '',
+      rsvp_deadline: '',
+      invitees_present: '1',
+      invitee_ids: [String(p1.id), String(p2.id)],
+      send_invites: '1',
+    });
+    assert.match(res.headers.get('location'), /^\/events\/\d+$/);
+    eventId = Number(res.headers.get('location').split('/').pop());
+    const sent = (await emailLogs('event_invite')).filter((p) => p.meta.eventId === eventId).map((p) => p.to).sort();
+    assert.deepEqual(sent, ['pat.http@gmail.com', 'quinn.http@gmail.com']);
+    const detail = await admin.get('/events/' + eventId);
+    assert.match(detail.text, /<strong>Venue:<\/strong> Quinn&#39;s house/);
+    assert.match(detail.text, /id="not-invited"/);
+    assert.match(detail.text, /Rob/);
+    assert.match(detail.text, /Add &amp; send invite/);
+    assert.doesNotMatch(detail.text, /restaurant/i);
+  });
+
+  it('keeps the selection when the form is redisplayed after an error', async () => {
+    const page = await admin.get('/events/new');
+    const { res } = await admin.post('/events', {
+      _csrf: csrfFrom(page.text),
+      title: 'Bad',
+      event_date: '2099-07-16',
+      start_time: '18:30',
+      location: '',
+      invitees_present: '1',
+      invitee_ids: String(p3.id),
+    });
+    const loc = res.headers.get('location');
+    assert.match(loc, /^\/events\/new\?/);
+    const again = await admin.get(loc);
+    assert.match(again.text, /Add a venue/);
+    const boxes = again.text.match(/<input type="checkbox" name="invitee_ids"[^>]*>/g) || [];
+    const checked = boxes.filter((b) => / checked/.test(b));
+    assert.equal(checked.length, 1);
+    assert.match(checked[0], new RegExp('value="' + p3.id + '"'));
+  });
+
+  it('adds someone later with the invite, and removes invitees', async () => {
+    let page = await admin.get('/events/' + eventId);
+    let before = (await emailLogs('event_invite')).length;
+    let { res } = await admin.post('/events/' + eventId + '/invitees/add', {
+      _csrf: csrfFrom(page.text), player_id: String(p3.id), send_invite: '1',
+    });
+    assert.equal(res.status, 302);
+    assert.equal((await emailLogs('event_invite')).length, before + 1);
+    page = await admin.get('/events/' + eventId);
+    assert.match(page.text, /Rob was added and sent the invite/);
+    assert.doesNotMatch(page.text, /id="not-invited"/);
+    assert.equal((await events.inviteeList(await events.getEvent(eventId))).length, 3);
+
+    // Remove Rob (emailed): the form carries a confirm dialog.
+    assert.match(page.text, /Rob was already emailed the invite\. Remove them/);
+    ({ res } = await admin.post('/events/' + eventId + '/invitees/remove/' + p3.id, { _csrf: csrfFrom(page.text) }));
+    assert.equal(res.status, 302);
+    const names = (await events.inviteeList(await events.getEvent(eventId))).map((p) => p.name).sort();
+    assert.deepEqual(names, ['Pat', 'Quinn']);
+  });
+
+  it('edit form shows the current selection and can change it', async () => {
+    let page = await admin.get('/events/' + eventId + '/edit');
+    const boxes = page.text.match(/<input type="checkbox" name="invitee_ids"[^>]*>/g) || [];
+    assert.equal(boxes.length, 3);
+    assert.equal(boxes.filter((b) => / checked/.test(b)).length, 2);
+    const pat = boxes.find((b) => b.includes('value="' + p1.id + '"'));
+    assert.match(pat, /data-emailed="1"/);
+    const { res } = await admin.post('/events/' + eventId, {
+      _csrf: csrfFrom(page.text),
+      title: 'Subset Dinner',
+      event_date: '2099-07-16',
+      start_time: '18:30',
+      location: 'Quinn\'s house',
+      notes: '',
+      rsvp_deadline: '',
+      invitees_present: '1',
+      invitee_ids: String(p1.id),
+    });
+    assert.equal(res.status, 302);
+    const names = (await events.inviteeList(await events.getEvent(eventId))).map((p) => p.name);
+    assert.deepEqual(names, ['Pat']);
+  });
+
+  it('a non-invited player sees that they are not on the list and cannot answer', async () => {
+    const player = new Client();
+    const url = '/rsvp/' + p2.rsvp_token + '/event/' + eventId;
+    const tap = await player.get(url + '?choice=yes');
+    assert.equal(tap.res.status, 200);
+    assert.match(tap.text, /not on the invite list/);
+    assert.equal(await events.getEventRsvp(p2.id, eventId), undefined, 'one-tap link does not record an answer');
+    const page = await player.get(url);
+    assert.match(page.text, /not on the invite list/);
+    assert.doesNotMatch(page.text, /id="rsvp-form"/);
+    const whos = await player.get(url + '/whos');
+    assert.equal(whos.res.status, 302);
   });
 });

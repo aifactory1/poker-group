@@ -12,7 +12,7 @@ async function openTestDatabase() {
   if (!url) return openDatabase({ sqlitePath: ':memory:' });
   await openDatabase({ databaseUrl: url });
   await getDb().exec(
-    'TRUNCATE event_invites, event_rsvps, events, rsvps, announcements, scheduled_announcements, job_logs, job_runs, game_nights, players, admin_users, sessions, settings, setup_tokens, temp_organizer_grants, hosts RESTART IDENTITY CASCADE'
+    'TRUNCATE event_invitees, event_invites, event_rsvps, events, rsvps, announcements, scheduled_announcements, job_logs, job_runs, game_nights, players, admin_users, sessions, settings, setup_tokens, temp_organizer_grants, hosts RESTART IDENTITY CASCADE'
   );
   return getDb();
 }

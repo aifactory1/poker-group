@@ -904,9 +904,10 @@ describe('HTTP flows', () => {
 
     page = await c.get('/');
     assert.match(page.text, /<th scope="col">Message</);
-    assert.match(page.text, /Resend invite/);
+    // Riley hasn't been emailed an invite for this game yet, so the button offers to send the first one.
     assert.match(page.text, new RegExp('/dashboard/resend-invite/' + riley.id));
-    assert.match(page.text, /Resend this week(?:'|\\'|&#39;|&apos;)s invite to Riley Resend\?/);
+    assert.match(page.text, /Send this week(?:'|\\'|&#39;|&apos;)s invite to Riley Resend\?/);
+    assert.doesNotMatch(page.text, /Resend this week(?:'|\\'|&#39;|&apos;)s invite to Riley Resend\?/);
 
     const emailsBefore = await getDb().all("SELECT id FROM job_logs WHERE job_type = 'email'");
     const game = await svc.nextPlayerFacingGame();
@@ -917,6 +918,7 @@ describe('HTTP flows', () => {
     assert.match(sent.res.headers.get('location') || '', /#attendees/);
     page = await c.get('/');
     assert.match(page.text, /Invite sent to Riley Resend\./);
+    assert.match(page.text, /Resend this week(?:'|\\'|&#39;|&apos;)s invite to Riley Resend\?/);
 
     const emailsAfter = await getDb().all("SELECT * FROM job_logs WHERE job_type = 'email' ORDER BY id");
     const fresh = emailsAfter.filter((row) => !emailsBefore.some((b) => b.id === row.id));

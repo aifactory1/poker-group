@@ -25,6 +25,9 @@
       </div>
       <div class="row-actions">
         <button type="submit" class="btn btn-primary"><%= editing ? 'Save changes' : 'Add player' %></button>
+        <% if (!editing && typeof canInviteNewPlayer !== 'undefined' && canInviteNewPlayer) { %>
+          <button type="submit" name="action" value="add_and_invite" class="btn btn-secondary" onclick="return confirm(&quot;Add this player and send this week's invite?&quot;);">Add &amp; send invite</button>
+        <% } %>
         <% if (editing) { %>
           <a class="btn btn-secondary" href="/players">Cancel edit</a>
         <% } %>

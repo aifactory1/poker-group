@@ -49,6 +49,7 @@ router.get('/', async (req, res) => {
   const settings = await svc.getSettings();
   const hosts = await svc.listHosts();
   const location = game ? svc.locationFrom(game, settings, hosts) : svc.locationFrom(null, settings, hosts);
+  const invitedIds = game && game.status === 'scheduled' ? await svc.invitedPlayerIdsForGame(game) : new Set();
   const eventRows = [];
   for (const event of await events.listUpcomingEvents()) {
     eventRows.push({ event, tally: await events.tallyForEvent(event) });
@@ -59,6 +60,7 @@ router.get('/', async (req, res) => {
     eventRows,
     game,
     tally,
+    invitedIds,
     settings,
     hosts,
     location,
@@ -162,7 +164,9 @@ router.get('/players', async (req, res) => {
   const players = await svc.listPlayers({ includeInactive: true });
   const editing = req.query.edit ? await svc.getPlayer(req.query.edit) : null;
   const grantDefaults = await svc.defaultGrantDates();
+  const canInviteNewPlayer = !editing && (await svc.thisWeeksGameIsScheduled());
   res.render('admin/players', {
+    canInviteNewPlayer,
     title: 'Players',
     nav: 'players',
     players,
@@ -176,7 +180,33 @@ router.get('/players', async (req, res) => {
 });
 
 router.post('/players', async (req, res) => {
+  const wantsInvite = req.body.action === 'add_and_invite';
+  if (wantsInvite) {
+    const email = String(req.body.email || '').trim();
+    if (!email) {
+      req.flash('error', 'Enter an email address to add the player and send an invite.');
+      return res.redirect('/players');
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      req.flash('error', 'Enter a valid email address to add the player and send an invite.');
+      return res.redirect('/players');
+    }
+  }
   try {
+    if (wantsInvite) {
+      const result = await svc.createPlayerAndInvite({
+        name: req.body.name,
+        email: req.body.email,
+        phone: req.body.phone,
+        active: req.body.active !== '0',
+      });
+      if (result.sent) {
+        req.flash('ok', 'Added ' + result.player.name + " and sent this week's invite.");
+      } else {
+        req.flash('info', 'Player added. Invite not sent: ' + result.reason);
+      }
+      return res.redirect('/players');
+    }
     await svc.createPlayer({
       name: req.body.name,
       email: req.body.email,

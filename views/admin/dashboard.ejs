@@ -117,9 +117,10 @@
                 </td>
                 <td class="col-actions">
                   <% if (game.status === 'scheduled') { %>
-                    <form method="post" action="/dashboard/resend-invite/<%= row.player.id %>" class="resend-invite-form" onsubmit="return confirm(<%= JSON.stringify('Resend this week\'s invite to ' + row.player.name + '?') %>);">
+                    <% var alreadyInvited = typeof invitedIds !== 'undefined' && invitedIds && invitedIds.has(Number(row.player.id)); %>
+                    <form method="post" action="/dashboard/resend-invite/<%= row.player.id %>" class="resend-invite-form" onsubmit="return confirm(<%= JSON.stringify((alreadyInvited ? 'Resend' : 'Send') + " this week's invite to " + row.player.name + '?') %>);">
                       <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
-                      <button type="submit" class="btn btn-quiet btn-sm">Resend invite</button>
+                      <button type="submit" class="btn btn-quiet btn-sm"><%= alreadyInvited ? 'Resend invite' : 'Send invite' %></button>
                     </form>
                   <% } %>
                 </td>

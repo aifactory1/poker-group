@@ -1305,6 +1305,63 @@ async function resendInviteToPlayer(playerId, now = new Date()) {
   return { ok: true, player, game, record, delivery };
 }
 
+/**
+ * This week's Monday game (today if today is Monday), exactly as stored: scheduled, skipped or cancelled.
+ * Unlike nextPlayerFacingGame, a skipped Monday is not jumped over.
+ */
+async function thisWeeksMondayGame(now = new Date()) {
+  const monday = upcomingMondayOnOrAfter(todayISO(now));
+  return await ensureGameNight(monday);
+}
+
+/** True when this week's Monday game exists and is scheduled (the "Add & send invite" button shows then). */
+async function thisWeeksGameIsScheduled(now = new Date()) {
+  const game = await thisWeeksMondayGame(now);
+  return !!(game && game.status === 'scheduled' && !isOffGame(game));
+}
+
+/**
+ * Adds a player, then sends them this week's Monday invite via resendInviteToPlayer.
+ * The player is kept even when the invite can't go out (no email, inactive, this week's game skipped or cancelled, send failure).
+ */
+async function createPlayerAndInvite(input, now = new Date()) {
+  const player = await createPlayer(input);
+  const week = await thisWeeksMondayGame(now);
+  if (!week || week.status !== 'scheduled' || isOffGame(week)) {
+    const state = week && week.status === 'cancelled' ? 'cancelled' : 'skipped';
+    return { player, sent: false, reason: "this week's game is " + state + '.' };
+  }
+  try {
+    const result = await resendInviteToPlayer(player.id, now);
+    return { player, sent: true, game: result.game, delivery: result.delivery };
+  } catch (err) {
+    let reason = err && err.message ? String(err.message) : 'Could not send the invite.';
+    if (!/[.!?]$/.test(reason)) reason += '.';
+    return { player, sent: false, reason };
+  }
+}
+
+/**
+ * Player ids that were successfully emailed an invite for this game, read from the per-email log
+ * (job_logs job_type 'email', meta.kind 'invite'). Logs are kept 90 days, far longer than a game week.
+ */
+async function invitedPlayerIdsForGame(game) {
+  const ids = new Set();
+  if (!game) return ids;
+  const rows = await getDb().all("SELECT payload FROM job_logs WHERE job_type = 'email'");
+  for (const row of rows) {
+    let p;
+    try { p = JSON.parse(row.payload); } catch { continue; }
+    const meta = p && p.meta;
+    if (!meta || meta.kind !== 'invite') continue;
+    if (Number(meta.gameId) !== Number(game.id)) continue;
+    if (p.skipped) continue;
+    if (!(p.delivered || p.stub)) continue;
+    if (meta.playerId != null) ids.add(Number(meta.playerId));
+  }
+  return ids;
+}
+
 async function runInviteJob(now = new Date(), opts = {}) {
   let game;
   if (!opts.force) {
@@ -1886,6 +1943,10 @@ module.exports = {
   audienceLabel,
   sendInviteEmail,
   resendInviteToPlayer,
+  thisWeeksMondayGame,
+  thisWeeksGameIsScheduled,
+  createPlayerAndInvite,
+  invitedPlayerIdsForGame,
   runInviteJob,
   runReminderJob,
   runGameDaySummaryJob,

@@ -18,7 +18,6 @@
         <% if (event.cancel_reason) { %><span> <%= event.cancel_reason %></span><% } %>
       <% } else { %>
         Confirmed people: <strong><%= view.tally.yesPeople %></strong>
-        <% if (view.tally.maybe) { %> · Maybe: <strong><%= view.tally.maybe %></strong><% } %>
       <% } %>
     </p>
     <div style="overflow-x:auto">

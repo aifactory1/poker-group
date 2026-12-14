@@ -50,10 +50,13 @@
             <span class="status-pill warn">Short so far — <%= tally.yesPeople %> confirmed (need <%= tally.minimum %>)</span>
           <% } %>
         </p>
+        <% var waitingList = typeof waitlist !== 'undefined' && waitlist ? waitlist : []; %>
+        <% if (tally.hasCap) { %>
+          <p class="cap-line" id="dash-spots"><strong><%= tally.yesPeople %> of <%= tally.maxPlayers %></strong> spots filled<% if (tally.over) { %> <span class="status-pill warn">Over the max</span><% } else if (tally.full) { %> <span class="status-pill on">Full</span><% } %><% if (waitingList.length) { %> · <a href="#waitlist"><%= waitingList.length %> on the waitlist</a><% } %></p>
+        <% } %>
         <div class="stat-row" aria-live="polite">
           <div class="stat yes"><div class="n"><%= tally.yesPeople %></div><div class="l">Yes (people, incl. guests)</div></div>
           <div class="stat no"><div class="n"><%= tally.no %></div><div class="l">No</div></div>
-          <div class="stat maybe"><div class="n"><%= tally.maybe %></div><div class="l">Maybe</div></div>
           <div class="stat unanswered"><div class="n"><%= tally.unanswered %></div><div class="l">Unanswered</div></div>
         </div>
         <p class="muted">Auto-cancel is <%= settings.auto_cancel_enabled ? 'ON' : 'OFF' %> at <%= formatTime12(settings.cutoff_time) %>, minimum <%= settings.minimum_yes %>.</p>
@@ -129,16 +132,29 @@
           </tbody>
         </table>
       </div>
+      <% if (game.status === 'scheduled' && (tally.hasCap || (typeof waitlist !== 'undefined' && waitlist && waitlist.length))) { %>
+        <% var wl = typeof waitlist !== 'undefined' && waitlist ? waitlist : []; %>
+        <h3 id="waitlist" tabindex="-1">Waitlist</h3>
+        <% if (!wl.length) { %>
+          <p class="muted" id="waitlist-empty">Nobody is waiting.</p>
+        <% } else { %>
+          <ol class="waitlist-list" id="waitlist-list">
+            <% wl.forEach(function (w) { %>
+              <li><strong><%= w.name %></strong><% if (w.notified_at) { %> <span class="muted">· told a spot opened</span><% } %></li>
+            <% }) %>
+          </ol>
+        <% } %>
+      <% } %>
       <% if (canOverride) { %>
         <div id="rsvp-editor" class="rsvp-editor" hidden role="dialog" aria-modal="true" aria-labelledby="rsvp-editor-title">
-          <form method="post" action="/dashboard/rsvp/" id="rsvp-editor-form">
+          <form method="post" action="/dashboard/rsvp/" id="rsvp-editor-form" data-cap="<%= tally.maxPlayers || 0 %>" data-headcount="<%= tally.yesPeople %>">
             <input type="hidden" name="_csrf" value="<%= csrfToken %>" />
+            <input type="hidden" name="over_cap_ok" id="rsvp-editor-overcap" value="" />
             <input type="hidden" name="status" id="rsvp-editor-status" value="" />
             <p id="rsvp-editor-title" class="rsvp-editor-title">Change RSVP for <span id="rsvp-editor-name"></span></p>
             <div class="rsvp-editor-btns" role="group" aria-label="RSVP choice">
               <button type="button" class="btn btn-yes" data-rsvp-edit="yes" aria-pressed="false">Yes</button>
               <button type="button" class="btn btn-no" data-rsvp-edit="no" aria-pressed="false">No</button>
-              <button type="button" class="btn btn-maybe" data-rsvp-edit="maybe" aria-pressed="false">Maybe</button>
             </div>
             <label class="field compact" style="margin-top:.6rem">Party size
               <input type="number" name="party_size" id="rsvp-editor-party" min="1" max="12" value="1" />

@@ -69,7 +69,7 @@ function resendEnv(extra = {}) {
 }
 
 describe('email templates', () => {
-  it('builds invite HTML and text with Yes/No/Maybe links, date, time, and venue', () => {
+  it('builds invite HTML and text with Yes/No links (no Maybe), date, time, and venue', () => {
     const built = mail.invite({
       groupName: 'Poker Group',
       dateLabel: 'Monday, November 30, 2026',
@@ -81,7 +81,6 @@ describe('email templates', () => {
       rsvpUrl: 'https://rsvp.example/rsvp/tok',
       yesUrl: 'https://rsvp.example/rsvp/tok?choice=yes',
       noUrl: 'https://rsvp.example/rsvp/tok?choice=no',
-      maybeUrl: 'https://rsvp.example/rsvp/tok?choice=maybe',
     });
     assert.match(built.subject, /you're invited for Monday, November 30, 2026/);
     assert.match(built.text, /7:30 PM–10:00 PM/);
@@ -92,7 +91,8 @@ describe('email templates', () => {
     assert.match(built.html, /choice=yes/);
     assert.match(built.html, />Yes</);
     assert.match(built.html, />No</);
-    assert.match(built.html, />Maybe</);
+    assert.doesNotMatch(built.html, />Maybe</);
+    assert.doesNotMatch(built.text, /Maybe/);
     assert.match(built.html, /<strong>Where: Eric&#39;s house<\/strong>/);
     assert.match(built.html, /123 Felt St/);
     assert.match(built.html, /href="tel:\+14805551212"/);
@@ -120,7 +120,6 @@ describe('email templates', () => {
       publicMessages: ['Mike: Bringing chips'],
       yesUrl: 'https://x/y?choice=yes',
       noUrl: 'https://x/y?choice=no',
-      maybeUrl: 'https://x/y?choice=maybe',
     });
     assert.match(reminder.text, /Where: Eric's house/);
     assert.match(reminder.text, /Phone: 480-555-1212/);

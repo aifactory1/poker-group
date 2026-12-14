@@ -50,6 +50,7 @@ router.get('/', async (req, res) => {
   const hosts = await svc.listHosts();
   const location = game ? svc.locationFrom(game, settings, hosts) : svc.locationFrom(null, settings, hosts);
   const invitedIds = game && game.status === 'scheduled' ? await svc.invitedPlayerIdsForGame(game) : new Set();
+  const waitlist = game && game.status === 'scheduled' ? await svc.listWaitlist(game.id) : [];
   const eventRows = [];
   for (const event of await events.listUpcomingEvents()) {
     eventRows.push({ event, tally: await events.tallyForEvent(event) });
@@ -61,6 +62,7 @@ router.get('/', async (req, res) => {
     game,
     tally,
     invitedIds,
+    waitlist,
     settings,
     hosts,
     location,
@@ -103,10 +105,16 @@ router.post('/dashboard/rsvp/:playerId', async (req, res, next) => {
       status: req.body.status,
       party_size: req.body.party_size,
       setBy: { name: setByName, kind: req.actor.isOwner ? 'organizer' : 'temp_organizer' },
+      // The dashboard asks "over the cap, add anyway?" first and sends over_cap_ok=1 once confirmed.
+      allowOverCap: req.body.over_cap_ok === '1',
     });
     req.flash('ok', 'RSVP updated.');
   } catch (err) {
     if (err.status === 403) return next(err);
+    if (err.code === 'game_full') {
+      req.flash('error', 'That would put the game over the max of ' + err.cap + ' players. Confirm the over-the-cap prompt to add them anyway.');
+      return res.redirect('/#attendees');
+    }
     req.flash('error', err.message);
   }
   res.redirect('/#attendees');
@@ -646,6 +654,7 @@ router.post('/settings', auth.requireOwner, async (req, res) => {
       auto_cancel_enabled: req.body.auto_cancel_enabled === '1' || req.body.auto_cancel_enabled === 'on',
       cutoff_time: req.body.cutoff_time,
       minimum_yes: req.body.minimum_yes,
+      max_players: req.body.max_players == null ? '' : req.body.max_players,
       default_start_time: req.body.default_start_time,
       default_end_time: req.body.default_end_time,
       applyTimesToFuture: true,
@@ -720,7 +729,7 @@ router.post('/settings/job/:kind', auth.requireOwner, async (req, res) => {
     req.flash('error', 'Unknown job.');
     return res.redirect('/settings');
   }
-  if (!result.ok) {
+  if (!result.ok || result.full) {
     req.flash('info', result.reason || 'No action taken.');
   } else if (kind === 'skipped-monday-check' && !result.sent) {
     req.flash('info', result.reason || 'No action taken.');

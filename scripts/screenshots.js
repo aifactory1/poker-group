@@ -102,9 +102,9 @@ async function main() {
   await page.goto(mikeUrl.startsWith('http') ? mikeUrl : BASE + mikeUrl.replace(/^http:\/\/localhost:3000/, ''), { waitUntil: 'networkidle0' });
   await shot('07-rsvp');
 
-  await page.click('[data-rsvp="maybe"]');
+  await page.click('[data-rsvp="no"]');
   await new Promise((r) => setTimeout(r, 200));
-  await shot('08-rsvp-maybe-selected');
+  await shot('08-rsvp-no-selected');
   await page.click('[data-rsvp="yes"]');
   await new Promise((r) => setTimeout(r, 200));
   await shot('09-rsvp-yes-selected');

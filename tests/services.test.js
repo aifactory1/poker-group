@@ -76,15 +76,31 @@ describe('services: players, calendar, RSVP, tallies', () => {
     assert.match(purimNight.skip_reason, /Purim/);
   });
 
-  it('counts guests toward the minimum and ignores maybe', async () => {
+  it('counts guests toward the minimum, and an old Maybe row counts as no response', async () => {
     const game = await svc.nextScheduledGame();
-    const t = await svc.tallyForGame(game);
-    // Seed: Eric 1 + Mike 2 + Dave 1 = 4 yes people; Tom maybe; Joe no; Sam/Chris unanswered
+    // Seed: Eric 1 + Mike 2 + Dave 1 = 4 yes people; Tom and Joe no; Sam/Chris unanswered
+    let t = await svc.tallyForGame(game);
     assert.equal(t.yesPeople, 4);
     assert.equal(t.yesPlayers, 3);
-    assert.equal(t.maybe, 1);
-    assert.equal(t.no, 1);
+    assert.equal(t.no, 2);
     assert.equal(t.unanswered, 2);
+    assert.equal(t.maybe, undefined, 'there is no Maybe count any more');
+
+    // A Maybe saved before the option was removed: still in the table, read as "no response".
+    const chris = await svc.getPlayerByEmail('chris@example.com');
+    const ts = new Date().toISOString();
+    await getDb().run(
+      'INSERT INTO rsvps (player_id, game_night_id, status, party_size, message, message_visibility, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      [chris.id, game.id, 'maybe', 1, '', 'organizer', ts, ts]
+    );
+    t = await svc.tallyForGame(game);
+    assert.equal(t.unanswered, 2);
+    assert.equal(t.yesPeople, 4);
+    assert.equal(t.rows.find((r) => r.player.id === chris.id).status, 'unanswered');
+    assert.equal((await svc.getRsvp(chris.id, game.id)).status, '');
+    await getDb().run('DELETE FROM rsvps WHERE player_id = ? AND game_night_id = ?', [chris.id, game.id]);
+    await assert.rejects(() => svc.saveRsvp(chris.id, game.id, { status: 'maybe' }), /Yes or No/);
+    t = await svc.tallyForGame(game);
     assert.equal(t.meetsMinimum, false);
     assert.equal(t.minimum, 5);
   });
@@ -112,8 +128,8 @@ describe('services: players, calendar, RSVP, tallies', () => {
     assert.equal(eric.publicMessage, 'Hosting as usual.');
 
     const tom = view.rows.find((r) => r.name === 'Tom');
-    assert.equal(tom.status, 'maybe');
-    assert.equal(tom.publicMessage, ''); // "Might be late." is organizer-only
+    assert.equal(tom.status, 'no');
+    assert.equal(tom.publicMessage, ''); // Tom's note is organizer-only
   });
 
   it('auto-cancel cancels when under minimum after cutoff and logs notifications', async () => {

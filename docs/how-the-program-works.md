@@ -10,7 +10,7 @@ The app runs one recurring game: a nickel-dime poker night every Monday, 7:30–
 Arizona time. It also handles occasional one-off get-togethers, called **special events**
 (for example a quarterly dinner).
 
-- Players get an email invite with one-tap **Yes / No / Maybe** links. The link opens a
+- Players get an email invite with one-tap **Yes / No** links. The link opens a
   private RSVP page, and nobody has to sign in.
 - The organizer signs in to a dashboard to see who's coming, change an RSVP, resend an
   invite, cancel a night, send announcements and manage players.
@@ -98,13 +98,13 @@ been emailed.
 
 On every startup the app creates any missing tables and adds any missing columns
 (`migrate.js` checks first, so running it twice is harmless). For example, the invitee
-selection added a new `event_invitees` table and an `events.invitees_customized` flag.
+selection added a new `event_invitees` table (and the player cap added `settings.max_players`, `game_waitlist` and `game_full_notices`) and an `events.invitees_customized` flag.
 Events created before that feature have the flag at 0, which means "everyone", so they keep
 behaving exactly as they did.
 
 ## 5. How a player RSVPs
 
-1. The invite email has three buttons: Yes, No and Maybe. Each is a link like
+1. The invite email has two buttons: Yes and No. Each is a link like
    `/rsvp/<player token>?choice=yes`.
 2. Opening it saves that answer right away and redirects to the RSVP page, so the choice
    isn't saved twice if the page is refreshed.
@@ -113,6 +113,30 @@ behaving exactly as they did.
    **visible to everyone**.
 4. The page saves in the background with JavaScript when available, and falls back to a
    normal form submit without it.
+
+### Player cap, "game is full" and the waitlist (Monday game)
+
+- **Max players** (Settings) caps the headcount: Yes players plus their guests, the same
+  count auto-cancel uses. Blank or 0 means no limit (the default). The dashboard shows
+  "X of Y spots filled" when a cap is set.
+- **Checked inside the save.** `saveRsvp` runs one save at a time (an in-process lock) and
+  re-checks the headcount after writing, so two simultaneous Yes taps can't overfill the game.
+  A blocked save returns HTTP 409; the page shows "This week's game is full" and a **Put me on
+  the waitlist** button. No is always allowed. Lowering the cap never removes anyone: existing
+  Yeses stay, only new Yeses and extra guests are blocked.
+- **Game-full email:** when a save makes the headcount reach the cap, `syncGameCapacity` emails
+  the players who haven't answered (once per game, claimed in `job_runs` as `game_full`; each
+  recipient is recorded in `game_full_notices`). The Sunday reminder is skipped entirely for a
+  full game, and skips anyone who got that email or is on the waitlist.
+- **Waitlist** (`game_waitlist`, in the order people joined): when a Yes becomes a No, guests
+  drop, or the cap is raised, everyone waiting who hasn't been told yet gets "A spot opened —
+  first to click gets it" with a link to their RSVP page. They are told once per opening;
+  when the game fills up again that resets. Answering No, or getting the spot, takes someone
+  off the list.
+- **Organizer override** on the dashboard can still set someone to Yes past the cap, after a
+  confirm that says it's over the max.
+- **No Maybe.** The option is gone. Old Maybe rows are left in the database and read as "no
+  response" (`tallyForGame` and `getRsvp`), so those players are still reminded.
 
 Because the link is personal, the app knows who is answering without a password. Rotating a
 player's token, from the Players page, makes old links stop working.
@@ -168,7 +192,7 @@ twice, or restarting the app, can't double-send.
 Special events hook into the same minute tick through `events.runEventJobs`, which catches
 its own errors so a problem with an event can never stop the Monday jobs. An event gets one
 automatic reminder at 10:00 AM on the earlier of two days before the event, or the day
-before its RSVP-by date. The reminder goes to invitees who said Yes or Maybe or haven't
+before its RSVP-by date. The reminder goes to invitees who said Yes or haven't
 answered, not to No. The event's `reminder_sent_at` is set atomically before sending, so it
 goes out once. If the invite itself went out after the reminder time, the reminder is
 skipped, since it would just repeat the invite.
@@ -190,7 +214,7 @@ skipped, since it would just repeat the invite.
 - **Edit:** changing the date, time or venue offers an optional "notify players of the
   change" email, sent only to invitees who were emailed the invite.
 - **Cancel:** sends a cancellation email to invitees who were emailed, and closes RSVPs.
-- **Player page:** uses the same Yes / No / Maybe design as the game. A player who isn't on
+- **Player page:** uses the same Yes / No design as the game. A player who isn't on
   the invite list sees that they aren't invited and can't answer.
 
 ### Scheduled invites ("set it and forget it")

@@ -10,7 +10,6 @@
       --gold-light: #e8c84a;
       --yes: #1f8a4c;
       --no: #c0392b;
-      --maybe: #d4a017;
       --card: #fffef8;
       --shadow: rgba(0,0,0,.28);
       --radius: 14px;
@@ -116,8 +115,20 @@
       nav.tabs { border-radius: 16px; }
       nav.tabs button { flex: 1 1 auto; text-align: center; }
     }
-    .stat-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: .6rem; margin: .75rem 0 1rem; }
-    @media (max-width: 560px) { .stat-row { grid-template-columns: 1fr 1fr; } }
+    .stat-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: .6rem; margin: .75rem 0 1rem; }
+    /* Player cap: "game is full" notice, spots line, waitlist */
+    .full-notice {
+      margin: .9rem 0; padding: 1rem 1.1rem; border-radius: 14px;
+      background: #f4efe2; border: 1px solid #ddd4c0;
+    }
+    .full-notice[hidden] { display: none; }
+    .full-notice .full-title { margin: 0 0 .25rem; font-weight: 800; font-size: 1.05rem; color: #1a1a1a; }
+    .full-notice p { margin: .2rem 0; }
+    .full-notice form { margin: .6rem 0 0; }
+    .cap-line { margin: .1rem 0 .75rem; font-size: .95rem; }
+    .waitlist-list { margin: .35rem 0 0; padding-left: 1.4rem; }
+    .waitlist-list li { margin: .2rem 0; }
+
     .stat {
       background: var(--cream-dim); border-radius: 12px; padding: .7rem .8rem;
       text-align: center; border: 1px solid #ddd4c0;
@@ -126,7 +137,6 @@
     .stat .l { font-size: .78rem; color: #555; margin-top: .15rem; }
     .stat.yes .n { color: var(--yes); }
     .stat.no .n { color: var(--no); }
-    .stat.maybe .n { color: var(--maybe); }
     .stat.unanswered .n { color: #666; }
     .status-pill {
       display: inline-flex; align-items: center; gap: .35rem;
@@ -183,10 +193,8 @@
     .rsvp-btns { display: flex; flex-wrap: wrap; gap: .55rem; margin: .75rem 0; }
     .btn-yes { background: var(--yes); color: #fff; border: 2px solid transparent; }
     .btn-no { background: var(--no); color: #fff; border: 2px solid transparent; }
-    .btn-maybe { background: var(--maybe); color: #1a1a1a; border: 2px solid transparent; }
     .btn-yes[aria-pressed="true"],
-    .btn-no[aria-pressed="true"],
-    .btn-maybe[aria-pressed="true"] {
+    .btn-no[aria-pressed="true"] {
       box-shadow: 0 0 0 3px #fffef8, 0 0 0 6px #1a1a1a;
       border-color: #1a1a1a;
       font-weight: 800;
@@ -200,12 +208,6 @@
       background: #9b2c20;
       box-shadow: 0 0 0 3px #fffef8, 0 0 0 6px #5c1410;
       border-color: #5c1410;
-    }
-    .btn-maybe[aria-pressed="true"] {
-      background: #b8860b;
-      color: #1a1a1a;
-      box-shadow: 0 0 0 3px #fffef8, 0 0 0 6px #1a1a1a;
-      border-color: #1a1a1a;
     }
     label.field { display: block; margin-bottom: .85rem; font-weight: 600; font-size: .9rem; color: var(--ink-soft); }
     label.field span.hint { display: block; font-weight: 500; font-size: .8rem; color: #777; margin-top: .15rem; }
@@ -501,7 +503,6 @@
     }
     .rsvp-cell-btn.is-yes, .rsvp-cell-text.is-yes { color: #1f8a4c; }
     .rsvp-cell-btn.is-no, .rsvp-cell-text.is-no { color: #c0392b; }
-    .rsvp-cell-btn.is-maybe, .rsvp-cell-text.is-maybe { color: #8a6a00; }
     .rsvp-cell-btn.is-unanswered, .rsvp-cell-text.is-unanswered { color: #555; font-weight: 600; }
     .rsvp-editor {
       position: fixed; z-index: 40; width: min(20.5rem, calc(100vw - 1.25rem));

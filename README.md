@@ -10,11 +10,12 @@ Invitation, reminder, game-day summary, auto-cancel, and announcement jobs run o
 - Player add / edit / delete, optional phone, private RSVP token per player
 - Recurring Monday calendar: skip or restore a night, edit times
 - U.S. federal holidays and major Jewish holidays are **computed** for any year (including weekend observance, and Jewish holidays that start at sundown the evening before). Holiday Mondays start as suggested skips and can be restored
-- Private RSVP page (no sign-in): Yes / No / Maybe, party size, optional message, visibility “Only the organizer” (default) or “Everyone in Poker Group”
+- Private RSVP page (no sign-in): Yes / No, party size, optional message, visibility “Only the organizer” (default) or “Everyone in Poker Group”
 - “Who’s playing” view shows public messages only
-- Dashboard tallies for the next scheduled game. Guests count toward the minimum; Maybe does not
+- Dashboard tallies for the next scheduled game. Guests count toward the minimum
+- Max players (Settings, blank = no limit): when the game is full new Yeses are blocked, non-responders get a one-time "game is full" email, and people can join a waitlist that is emailed when a spot opens. The Sunday reminder is skipped for a full game
 - Settings: group name (Poker Group), Friday 10:00 invites, Sunday 10:00 reminders to non-responders, auto-cancel on by default at 4:00 PM game day, minimum 5
-- Special events (Events tab): one-off get-togethers such as a quarterly dinner, with their own tables, invite, Yes/No/Maybe RSVP page, roster, automatic reminder (about 2 days before, or the day before the RSVP-by date if sooner), cancellation and change-notice emails. They can also be an "Extra poker night" on a non-Monday. They never touch the Monday game or its jobs
+- Special events (Events tab): one-off get-togethers such as a quarterly dinner, with their own tables, invite, Yes/No RSVP page, roster, automatic reminder (about 2 days before, or the day before the RSVP-by date if sooner), cancellation and change-notice emails. They can also be an "Extra poker night" on a non-Monday. They never touch the Monday game or its jobs
 - [How the program works](docs/how-the-program-works.md): a technical overview of the design
 - Announcements: choose coming / not coming / everyone, see a recipient count and preview, “send” is log-only
 

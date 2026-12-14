@@ -35,6 +35,7 @@ const DEFAULT_SETTINGS = {
   default_end_time: '22:00',
   timezone: 'America/Phoenix',
   default_venue: '',
+  max_players: 0,
 };
 
 function bool01(v) {
@@ -79,6 +80,7 @@ function normalizeSettings(row) {
     auto_cancel_enabled: Number(row.auto_cancel_enabled) === 1,
     minimum_yes: Number(row.minimum_yes),
     default_venue: row.default_venue != null ? String(row.default_venue) : '',
+    max_players: Number(row.max_players) || 0,
   };
 }
 
@@ -101,10 +103,11 @@ async function updateSettings(patch) {
     default_end_time: patch.default_end_time || cur.default_end_time,
     timezone: 'America/Phoenix',
     default_venue: patch.default_venue != null ? String(patch.default_venue).trim() : cur.default_venue,
+    max_players: parseMaxPlayers(patch.max_players, cur.max_players),
   };
   await getDb().run(
     `UPDATE settings SET group_name=?, invite_weekday=?, invite_time=?, remind_weekday=?, remind_time=?,
-      auto_cancel_enabled=?, cutoff_time=?, minimum_yes=?, default_start_time=?, default_end_time=?, timezone=?, default_venue=?
+      auto_cancel_enabled=?, cutoff_time=?, minimum_yes=?, default_start_time=?, default_end_time=?, timezone=?, default_venue=?, max_players=?
       WHERE id = 1`,
     [
       next.group_name,
@@ -119,6 +122,7 @@ async function updateSettings(patch) {
       next.default_end_time,
       next.timezone,
       next.default_venue,
+      next.max_players,
     ]
   );
   if (patch.applyTimesToFuture && (patch.default_start_time || patch.default_end_time)) {
@@ -128,6 +132,11 @@ async function updateSettings(patch) {
        WHERE game_date >= ? AND status = 'scheduled'`,
       [next.default_start_time, next.default_end_time, nowIso(), today]
     );
+  }
+  if (next.max_players !== cur.max_players) {
+    // Raising or removing the cap may free spots (tell the waitlist); lowering it may make the game full.
+    const upcoming = await nextPlayerFacingGame();
+    if (upcoming && upcoming.status === 'scheduled') await syncGameCapacitySafe(upcoming);
   }
   return await getSettings();
 }
@@ -225,7 +234,6 @@ function rsvpChoiceUrls(player) {
     rsvpUrl: base,
     yesUrl: base + '?choice=yes',
     noUrl: base + '?choice=no',
-    maybeUrl: base + '?choice=maybe',
     whosUrl: base + '/whos',
   };
 }
@@ -752,7 +760,6 @@ async function tallyForGame(game, players) {
   let yesPeople = 0;
   let yesPlayers = 0;
   let no = 0;
-  let maybe = 0;
   let unanswered = 0;
   const rows = list.map((p) => {
     const r = byPlayer.get(Number(p.id));
@@ -764,17 +771,26 @@ async function tallyForGame(game, players) {
       yesPlayers++;
       yesPeople += partyFor(r);
     } else if (r.status === 'no') no++;
-    else if (r.status === 'maybe') maybe++;
-    else unanswered++;
+    else {
+      // Old "Maybe" rows (that option was removed) count as no response.
+      unanswered++;
+      return { player: p, rsvp: r, status: 'unanswered', coming: 0, setByName: r.set_by_name || null };
+    }
     return { player: p, rsvp: r, status: r.status, coming: partyFor(r), setByName: r.set_by_name || null };
   });
-  const minimum = (await getSettings()).minimum_yes;
+  const settings = await getSettings();
+  const minimum = settings.minimum_yes;
+  const maxPlayers = Number(settings.max_players) || 0;
   return {
     yesPeople,
     yesPlayers,
     no,
-    maybe,
     unanswered,
+    maxPlayers,
+    hasCap: maxPlayers > 0,
+    full: maxPlayers > 0 && yesPeople >= maxPlayers,
+    over: maxPlayers > 0 && yesPeople > maxPlayers,
+    spotsLeft: maxPlayers > 0 ? Math.max(0, maxPlayers - yesPeople) : null,
     meetsMinimum: yesPeople >= minimum,
     minimum,
     rows,
@@ -782,23 +798,106 @@ async function tallyForGame(game, players) {
 }
 
 async function getRsvp(playerId, gameId) {
+  return legacyRsvp(await getRsvpRow(playerId, gameId));
+}
+
+async function getRsvpRow(playerId, gameId) {
   return await getDb().get('SELECT * FROM rsvps WHERE player_id = ? AND game_night_id = ?', [playerId, gameId]);
 }
 
-async function saveRsvp(playerId, gameId, { status, party_size, message, message_visibility, setBy, notify: shouldNotify = true } = {}) {
-  const allowed = { yes: 1, no: 1, maybe: 1 };
-  if (!allowed[status]) throw Object.assign(new Error('Choose Yes, No, or Maybe'), { status: 400 });
-  const game = await getGame(gameId);
-  if (!game) throw Object.assign(new Error('Game not found'), { status: 404 });
-  if (game.status !== 'scheduled') {
-    throw Object.assign(new Error('This night is not scheduled'), { status: 400 });
+/** Old "Maybe" answers (the option was removed) read as no response. The row itself is left alone. */
+function legacyRsvp(row) {
+  if (row && row.status !== 'yes' && row.status !== 'no') return { ...row, status: '' };
+  return row;
+}
+
+// ---- Player cap, "game is full" email and waitlist (Monday game only) ----
+
+const MAX_PLAYERS_LIMIT = 99;
+
+/** Blank / 0 = no limit. undefined = leave the setting as it is. */
+function parseMaxPlayers(v, fallback) {
+  if (v === undefined) return fallback;
+  if (v === null || (typeof v === 'string' && !v.trim())) return 0;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 0 || n > MAX_PLAYERS_LIMIT) {
+    throw Object.assign(new Error('Max players must be a whole number from 1 to ' + MAX_PLAYERS_LIMIT + ', or blank for no limit.'), { status: 400 });
   }
-  const player = await getPlayer(playerId);
-  if (!player) throw Object.assign(new Error('Player not found'), { status: 404 });
-  const existing = await getRsvp(playerId, gameId);
+  return n;
+}
+
+// One RSVP save at a time, so the cap check and the write below can't be interleaved by two
+// people tapping Yes in the same instant (this app runs as a single process).
+let rsvpLock = Promise.resolve();
+function withRsvpLock(fn) {
+  const run = rsvpLock.then(fn);
+  rsvpLock = run.then(() => undefined, () => undefined);
+  return run;
+}
+
+/** People coming (Yes players plus their guests), the same count auto-cancel uses: active players only. */
+async function headcountForGame(gameId, { excludePlayerId } = {}) {
+  const params = [gameId];
+  let extra = '';
+  if (excludePlayerId != null) {
+    extra = ' AND r.player_id != ?';
+    params.push(Number(excludePlayerId));
+  }
+  const row = await getDb().get(
+    `SELECT COALESCE(SUM(CASE WHEN r.party_size < 1 THEN 1 ELSE r.party_size END), 0) AS n
+     FROM rsvps r JOIN players p ON p.id = r.player_id
+     WHERE r.game_night_id = ? AND r.status = 'yes' AND p.active = 1` + extra,
+    params
+  );
+  return Number(row && row.n ? row.n : 0);
+}
+
+async function capacityFor(game, settings) {
+  const st = settings || await getSettings();
+  const cap = Number(st.max_players) || 0;
+  const headcount = game ? await headcountForGame(game.id) : 0;
+  const hasCap = cap > 0;
+  return {
+    cap,
+    hasCap,
+    headcount,
+    full: hasCap && headcount >= cap,
+    over: hasCap && headcount > cap,
+    spotsLeft: hasCap ? Math.max(0, cap - headcount) : null,
+  };
+}
+
+function gameFullError({ cap, available, party }) {
+  const err = new Error("This week's game is full");
+  err.status = 409;
+  err.code = 'game_full';
+  err.cap = cap;
+  err.available = Math.max(0, available);
+  err.detail = err.available > 0
+    ? 'There is room for ' + err.available + ' in your party, but you asked for ' + party + '.'
+    : '';
+  return err;
+}
+
+async function writeRsvp({ playerId, game, status, party_size, message, message_visibility, setBy, allowOverCap }) {
+  const db = getDb();
+  const existing = await getRsvpRow(playerId, game.id);
   let party = party_size != null ? Math.max(1, Number(party_size) || 1) : (existing && Number(existing.party_size)) || 1;
   if (status !== 'yes') party = 1;
   if (party > 12) party = 12;
+  const prevYes = existing && existing.status === 'yes' ? partyFor(existing) : 0;
+
+  // Existing Yeses are never kicked out when the cap drops; only a new Yes, or more guests, is blocked.
+  let capLimit = 0;
+  if (status === 'yes' && !allowOverCap && party > prevYes) {
+    const cap = Number((await getSettings()).max_players) || 0;
+    if (cap > 0) {
+      const others = await headcountForGame(game.id, { excludePlayerId: playerId });
+      if (others + party > cap) throw gameFullError({ cap, available: cap - others, party });
+      capLimit = cap;
+    }
+  }
+
   const vis = message_visibility === 'group'
     ? 'group'
     : message_visibility === 'organizer'
@@ -819,20 +918,199 @@ async function saveRsvp(playerId, gameId, { status, party_size, message, message
   }
   const ts = nowIso();
   if (existing) {
-    await getDb().run(
+    await db.run(
       `UPDATE rsvps SET status=?, party_size=?, message=?, message_visibility=?, set_by_name=?, set_by_kind=?, updated_at=? WHERE id=?`,
       [status, party, msg, vis, setByName, setByKind, ts, existing.id]
     );
   } else {
-    await getDb().run(
+    await db.run(
       `INSERT INTO rsvps (player_id, game_night_id, status, party_size, message, message_visibility, set_by_name, set_by_kind, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [playerId, gameId, status, party, msg, vis, setByName, setByKind, ts, ts]
+      [playerId, game.id, status, party, msg, vis, setByName, setByKind, ts, ts]
     );
   }
-  const saved = await getRsvp(playerId, gameId);
+
+  // Belt and braces: if anything else slipped a Yes in between, undo this one rather than overfill.
+  if (capLimit > 0 && (await headcountForGame(game.id)) > capLimit) {
+    if (existing) {
+      await db.run(
+        `UPDATE rsvps SET status=?, party_size=?, message=?, message_visibility=?, set_by_name=?, set_by_kind=?, updated_at=? WHERE id=?`,
+        [existing.status, existing.party_size, existing.message, existing.message_visibility, existing.set_by_name, existing.set_by_kind, existing.updated_at, existing.id]
+      );
+    } else {
+      await db.run('DELETE FROM rsvps WHERE player_id = ? AND game_night_id = ?', [playerId, game.id]);
+    }
+    throw gameFullError({ cap: capLimit, available: 0, party });
+  }
+
+  // Answering No, or getting the Yes (or the extra guests) they wanted, takes them off the waitlist.
+  if (status === 'no' || (status === 'yes' && party > prevYes)) {
+    await db.run('DELETE FROM game_waitlist WHERE game_night_id = ? AND player_id = ?', [game.id, playerId]);
+  }
+  return { existing: legacyRsvp(existing), saved: await getRsvp(playerId, game.id) };
+}
+
+async function saveRsvp(playerId, gameId, { status, party_size, message, message_visibility, setBy, notify: shouldNotify = true, allowOverCap = false } = {}) {
+  const allowed = { yes: 1, no: 1 };
+  if (!allowed[status]) throw Object.assign(new Error('Choose Yes or No'), { status: 400 });
+  const game = await getGame(gameId);
+  if (!game) throw Object.assign(new Error('Game not found'), { status: 404 });
+  if (game.status !== 'scheduled') {
+    throw Object.assign(new Error('This night is not scheduled'), { status: 400 });
+  }
+  const player = await getPlayer(playerId);
+  if (!player) throw Object.assign(new Error('Player not found'), { status: 404 });
+  const { existing, saved } = await withRsvpLock(() =>
+    writeRsvp({ playerId, game, status, party_size, message, message_visibility, setBy, allowOverCap })
+  );
   if (shouldNotify) await notifyForRsvpMessage({ player, game, previous: existing, saved });
+  await syncGameCapacitySafe(game);
   return saved;
+}
+
+/**
+ * Called after anything that can change the headcount or the cap.
+ * Full: email the players who haven't answered, once per game. Room again: tell the waitlist.
+ */
+async function syncGameCapacity(game) {
+  const fresh = game ? await getGame(game.id) : null;
+  if (!fresh || fresh.status !== 'scheduled') return { action: 'none' };
+  const cap = await capacityFor(fresh);
+  if (cap.full) {
+    await getDb().run('UPDATE game_waitlist SET notified_at = NULL WHERE game_night_id = ? AND notified_at IS NOT NULL', [fresh.id]);
+    return { action: 'full', ...(await sendGameFullEmails(fresh)) };
+  }
+  const spot = await notifyWaitlistSpotOpened(fresh);
+  return { action: spot.count ? 'spot_open' : 'none', ...spot };
+}
+
+async function syncGameCapacitySafe(game) {
+  try {
+    return await syncGameCapacity(game);
+  } catch (err) {
+    console.error('[capacity] sync failed:', err && err.message ? err.message : err);
+    return null;
+  }
+}
+
+async function waitlistPlayerIds(gameId) {
+  const rows = await getDb().all('SELECT player_id FROM game_waitlist WHERE game_night_id = ?', [gameId]);
+  return new Set((rows || []).map((r) => Number(r.player_id)));
+}
+
+async function gameFullNoticeIds(gameId) {
+  const rows = await getDb().all('SELECT player_id FROM game_full_notices WHERE game_night_id = ?', [gameId]);
+  return new Set((rows || []).map((r) => Number(r.player_id)));
+}
+
+/** "This week's game is full" to active players who haven't answered. Sent once per game, ever. */
+async function sendGameFullEmails(game) {
+  const claimed = await claimJobRun('game_full', game.id, 'sent');
+  if (!claimed) return { skipped: true, count: 0 };
+  const st = await getSettings();
+  const t = await tallyForGame(game);
+  const waitlisted = await waitlistPlayerIds(game.id);
+  const to = t.rows
+    .filter((r) => r.status === 'unanswered' && !waitlisted.has(Number(r.player.id)) && String(r.player.email || '').trim())
+    .map((r) => r.player);
+  const fields = await gameMailFields(game, st);
+  const records = [];
+  for (const p of to) {
+    const built = mail.gameFull({ ...fields, ...rsvpChoiceUrls(p), maxPlayers: Number(st.max_players) || 0 });
+    const record = await notify.sendEmail({
+      to: p.email,
+      subject: built.subject,
+      text: built.text,
+      html: built.html,
+      meta: { kind: 'game_full', gameId: game.id, playerId: p.id },
+    });
+    records.push(record);
+    if (record && (record.delivered || record.stub)) {
+      await getDb().run(
+        `INSERT INTO game_full_notices (game_night_id, player_id, sent_at) VALUES (?, ?, ?)
+         ON CONFLICT (game_night_id, player_id) DO NOTHING`,
+        [game.id, p.id, nowIso()]
+      );
+    }
+  }
+  const delivery = notify.deliveryCounts(records);
+  await notify.log('game_full', { gameId: game.id, game_date: game.game_date, count: to.length, ...delivery });
+  return { skipped: false, count: to.length, recipients: to.map((p) => p.email), delivery };
+}
+
+/** The waitlist for a game, in the order people joined. */
+async function listWaitlist(gameId) {
+  const rows = await getDb().all(
+    `SELECT w.id, w.player_id, w.created_at, w.notified_at, p.name, p.email, p.rsvp_token
+     FROM game_waitlist w JOIN players p ON p.id = w.player_id
+     WHERE w.game_night_id = ? AND p.active = 1
+     ORDER BY w.created_at ASC, w.id ASC`,
+    [gameId]
+  );
+  return (rows || []).map((r, i) => ({ ...r, position: i + 1 }));
+}
+
+async function waitlistPosition(gameId, playerId) {
+  const hit = (await listWaitlist(gameId)).find((e) => Number(e.player_id) === Number(playerId));
+  return hit ? hit.position : null;
+}
+
+async function joinWaitlist(playerId, gameId) {
+  const game = await getGame(gameId);
+  if (!game) throw Object.assign(new Error('Game not found'), { status: 404 });
+  if (game.status !== 'scheduled') throw Object.assign(new Error('This night is not scheduled'), { status: 400 });
+  const player = await getPlayer(playerId);
+  if (!player || !Number(player.active)) throw Object.assign(new Error('Player not found'), { status: 404 });
+  const cap = await capacityFor(game);
+  if (!cap.hasCap) {
+    throw Object.assign(new Error('There is no player limit right now, so there is no waitlist. Just tap Yes.'), { status: 400 });
+  }
+  const mine = await getRsvp(playerId, gameId);
+  if (!cap.full && !(mine && mine.status === 'yes')) {
+    throw Object.assign(new Error('There is room again. Tap Yes to grab your spot.'), { status: 400 });
+  }
+  const res = await getDb().run(
+    `INSERT INTO game_waitlist (game_night_id, player_id, created_at) VALUES (?, ?, ?)
+     ON CONFLICT (game_night_id, player_id) DO NOTHING`,
+    [gameId, playerId, nowIso()]
+  );
+  return { added: Number(res.changes) > 0, position: await waitlistPosition(gameId, playerId) };
+}
+
+async function leaveWaitlist(playerId, gameId) {
+  const res = await getDb().run('DELETE FROM game_waitlist WHERE game_night_id = ? AND player_id = ?', [gameId, playerId]);
+  return { removed: Number(res.changes) > 0 };
+}
+
+/** "A spot opened — first to click gets it" to everyone on the waitlist who hasn't been told since the game last filled up. */
+async function notifyWaitlistSpotOpened(game) {
+  const waiting = (await listWaitlist(game.id)).filter((e) => !e.notified_at && String(e.email || '').trim());
+  if (!waiting.length) return { count: 0 };
+  const st = await getSettings();
+  const fields = await gameMailFields(game, st);
+  const records = [];
+  for (const e of waiting) {
+    const claimed = await getDb().run(
+      'UPDATE game_waitlist SET notified_at = ? WHERE id = ? AND notified_at IS NULL',
+      [nowIso(), e.id]
+    );
+    if (!Number(claimed.changes)) continue;
+    const built = mail.spotOpened({ ...fields, ...rsvpChoiceUrls({ rsvp_token: e.rsvp_token }) });
+    const record = await notify.sendEmail({
+      to: e.email,
+      subject: built.subject,
+      text: built.text,
+      html: built.html,
+      meta: { kind: 'waitlist_spot_open', gameId: game.id, playerId: e.player_id },
+    });
+    records.push(record);
+    if (!(record && (record.delivered || record.stub))) {
+      await getDb().run('UPDATE game_waitlist SET notified_at = NULL WHERE id = ?', [e.id]);
+    }
+  }
+  const delivery = notify.deliveryCounts(records);
+  await notify.log('waitlist_spot_open', { gameId: game.id, game_date: game.game_date, count: records.length, ...delivery });
+  return { count: records.length, delivery };
 }
 
 function publicMessageLines(tally) {
@@ -1405,6 +1683,11 @@ async function runReminderJob(now = new Date(), opts = {}) {
     game = await nextScheduledGame(todayISO(now));
   }
   if (!game) return { ok: false, reason: 'No upcoming scheduled game' };
+  // Never ask people to RSVP to a full game (not even when forced). Not claimed, so it can still go if a spot opens.
+  if ((await capacityFor(game)).full) {
+    await notify.log('reminder_job', { gameId: game.id, count: 0, skippedFull: true, forced: !!opts.force });
+    return { ok: true, skipped: true, full: true, reason: 'Game is full; no reminder sent', game, count: 0, recipients: [], publicMessages: [], delivery: notify.deliveryCounts([]) };
+  }
   if (!opts.force) {
     const claimed = await claimJobRun('reminder', game.id, 'sent');
     if (!claimed) return { ok: true, skipped: true, reason: 'Already sent for this game', game, count: 0, publicMessages: [] };
@@ -1412,7 +1695,12 @@ async function runReminderJob(now = new Date(), opts = {}) {
     await claimJobRun('reminder', game.id, 'sent');
   }
   const t = await tallyForGame(game);
-  const unanswered = t.rows.filter((r) => r.status === 'unanswered').map((r) => r.player);
+  // Players who were already told the game is full, or who are on the waitlist, are not asked again.
+  const toldFull = await gameFullNoticeIds(game.id);
+  const waitlisted = await waitlistPlayerIds(game.id);
+  const unanswered = t.rows
+    .filter((r) => r.status === 'unanswered' && !toldFull.has(Number(r.player.id)) && !waitlisted.has(Number(r.player.id)))
+    .map((r) => r.player);
   const st = await getSettings();
   const fields = await gameMailFields(game, st);
   const publicMessages = publicMessageLines(t);
@@ -1925,6 +2213,16 @@ module.exports = {
   tallyForGame,
   getRsvp,
   saveRsvp,
+  headcountForGame,
+  capacityFor,
+  syncGameCapacity,
+  sendGameFullEmails,
+  listWaitlist,
+  waitlistPosition,
+  joinWaitlist,
+  leaveWaitlist,
+  notifyWaitlistSpotOpened,
+  MAX_PLAYERS_LIMIT,
   publicWhosPlaying,
   normalizePlayerIds,
   recipientsForAnnouncement,

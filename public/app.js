@@ -1,14 +1,14 @@
 (function () {
   'use strict';
 
-  var LABELS = { yes: 'Yes', no: 'No', maybe: 'Maybe' };
+  var LABELS = { yes: 'Yes', no: 'No' };
 
   function setPressed(choice) {
     var hidden = document.getElementById('rsvp-status');
     if (hidden) hidden.value = choice || '';
     var guests = document.getElementById('rsvp-guests');
     var guestField = document.getElementById('guest-field');
-    ['yes', 'no', 'maybe'].forEach(function (c) {
+    ['yes', 'no'].forEach(function (c) {
       var btn = document.querySelector('[data-rsvp="' + c + '"]');
       if (!btn) return;
       var on = choice === c;
@@ -66,6 +66,25 @@
       return body;
     }
 
+    var confirmed = initial || '';
+
+    function showFull(data) {
+      var rsvp = (data && data.rsvp) || {};
+      confirmed = rsvp.status || '';
+      setPressed(confirmed || null);
+      var guests = document.getElementById('rsvp-guests');
+      if (guests) guests.value = rsvp.party_size || 1;
+      var box = document.getElementById('rsvp-full');
+      if (!box) { toast("This week's game is full"); return; }
+      var detail = document.getElementById('rsvp-full-detail');
+      if (detail) {
+        detail.textContent = (data && data.detail) || '';
+        detail.hidden = !(data && data.detail);
+      }
+      box.hidden = false;
+      try { box.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (e) {}
+    }
+
     function fallbackSubmit() {
       var guests = document.getElementById('rsvp-guests');
       if (guests) guests.disabled = false;
@@ -85,10 +104,19 @@
         body: body.toString(),
         credentials: 'same-origin'
       }).then(function (res) {
+        if (res.status === 409) {
+          // The game is full: nothing was saved. Put the buttons back and offer the waitlist.
+          return res.json().then(function (data) {
+            showFull(data);
+            return { ok: true, full: true };
+          });
+        }
         if (!res.ok) throw new Error('save failed');
         return res.json();
       }).then(function (data) {
         if (!data || !data.ok) throw new Error('save failed');
+        if (data.full) return data;
+        confirmed = (data.rsvp && data.rsvp.status) || confirmed;
         if (data.rsvp && data.rsvp.status) setPressed(data.rsvp.status);
         showSaved();
         return data;
@@ -259,11 +287,12 @@
     var nameEl = document.getElementById('rsvp-editor-name');
     var cancelBtn = document.getElementById('rsvp-editor-cancel');
     var openBtn = null;
-    var editLabels = { yes: 'Yes', no: 'No', maybe: 'Maybe' };
+    var editLabels = { yes: 'Yes', no: 'No' };
+    var overCapInput = document.getElementById('rsvp-editor-overcap');
 
     function setChoice(choice) {
       if (statusInput) statusInput.value = choice || '';
-      ['yes', 'no', 'maybe'].forEach(function (c) {
+      ['yes', 'no'].forEach(function (c) {
         var btn = editor.querySelector('[data-rsvp-edit="' + c + '"]');
         if (!btn) return;
         var on = choice === c;
@@ -354,10 +383,26 @@
       var status = statusInput && statusInput.value;
       if (!status) {
         ev.preventDefault();
-        toast('Choose Yes, No, or Maybe');
+        toast('Choose Yes or No');
         return;
       }
       if (partyInput) partyInput.disabled = false;
+      // Organizer override can go past the max players, but only after an explicit "over the cap" confirm.
+      if (overCapInput) overCapInput.value = '';
+      var cap = Number(form.getAttribute('data-cap')) || 0;
+      if (cap > 0 && status === 'yes') {
+        var headcount = Number(form.getAttribute('data-headcount')) || 0;
+        var had = openBtn && openBtn.getAttribute('data-status') === 'yes'
+          ? (Number(openBtn.getAttribute('data-party-size')) || 1) : 0;
+        var want = Math.max(1, Number(partyInput && partyInput.value) || 1);
+        var after = headcount - had + want;
+        if (want > had && after > cap) {
+          var who = (nameEl && nameEl.textContent) || 'this player';
+          var msg = 'This puts the game over the max of ' + cap + ' players (' + after + ' of ' + cap + '). Add ' + who + ' anyway?';
+          if (!window.confirm(msg)) { ev.preventDefault(); return; }
+          if (overCapInput) overCapInput.value = '1';
+        }
+      }
     });
 
     document.addEventListener('keydown', function (ev) {

@@ -100,7 +100,33 @@ const EVENT_INVITEES_SQL = `CREATE TABLE IF NOT EXISTS event_invitees (
   FOREIGN KEY (player_id) REFERENCES players(id) ON DELETE CASCADE
 )`;
 
+// Player cap: people who asked to be told if a spot opens when the Monday game is full (first come, first served).
+// notified_at is set when the "a spot opened" email went out and cleared when the game fills up again.
+const GAME_WAITLIST_SQL = `CREATE TABLE IF NOT EXISTS game_waitlist (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  game_night_id INTEGER NOT NULL,
+  player_id INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  notified_at TEXT,
+  UNIQUE (game_night_id, player_id),
+  FOREIGN KEY (game_night_id) REFERENCES game_nights(id) ON DELETE CASCADE,
+  FOREIGN KEY (player_id) REFERENCES players(id) ON DELETE CASCADE
+)`;
+
+// Who already got the "This week's game is full" email, so the Sunday reminder can skip them.
+const GAME_FULL_NOTICES_SQL = `CREATE TABLE IF NOT EXISTS game_full_notices (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  game_night_id INTEGER NOT NULL,
+  player_id INTEGER NOT NULL,
+  sent_at TEXT NOT NULL,
+  UNIQUE (game_night_id, player_id),
+  FOREIGN KEY (game_night_id) REFERENCES game_nights(id) ON DELETE CASCADE,
+  FOREIGN KEY (player_id) REFERENCES players(id) ON DELETE CASCADE
+)`;
+
 const ALTERS = [
+  // Max players for the Monday game (people, guests included). 0 = no limit.
+  { table: 'settings', column: 'max_players', ddl: 'INTEGER NOT NULL DEFAULT 0' },
   { table: 'settings', column: 'default_venue', ddl: "TEXT NOT NULL DEFAULT ''" },
   { table: 'game_nights', column: 'venue', ddl: 'TEXT' },
   { table: 'game_nights', column: 'host_id', ddl: 'INTEGER' },
@@ -185,7 +211,7 @@ async function applySchemaUpdates(db) {
       ? SCHEDULED_ANNOUNCEMENTS_SQL.replace(/INTEGER PRIMARY KEY AUTOINCREMENT/g, 'SERIAL PRIMARY KEY')
       : SCHEDULED_ANNOUNCEMENTS_SQL;
   await db.exec(scheduledSql);
-  for (const sql of [EVENTS_SQL, EVENT_RSVPS_SQL, EVENT_INVITES_SQL]) {
+  for (const sql of [EVENTS_SQL, EVENT_RSVPS_SQL, EVENT_INVITES_SQL, GAME_WAITLIST_SQL, GAME_FULL_NOTICES_SQL]) {
     await db.exec(
       db.dialect === 'postgres' ? sql.replace(/INTEGER PRIMARY KEY AUTOINCREMENT/g, 'SERIAL PRIMARY KEY') : sql
     );

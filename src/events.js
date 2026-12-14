@@ -168,7 +168,6 @@ function eventUrls(player, event) {
     rsvpUrl: base,
     yesUrl: base + '?choice=yes',
     noUrl: base + '?choice=no',
-    maybeUrl: base + '?choice=maybe',
     whosUrl: base + '/whos',
   };
 }
@@ -598,12 +597,14 @@ async function cancelEvent(id, { reason, cancelledBy, now = new Date() } = {}) {
 // ---------- RSVPs ----------
 
 async function getEventRsvp(playerId, eventId) {
-  return await getDb().get('SELECT * FROM event_rsvps WHERE player_id = ? AND event_id = ?', [playerId, eventId]);
+  const row = await getDb().get('SELECT * FROM event_rsvps WHERE player_id = ? AND event_id = ?', [playerId, eventId]);
+  // Old "Maybe" answers (that option was removed) read as no response; the row itself is left alone.
+  return row && row.status !== 'yes' && row.status !== 'no' ? { ...row, status: '' } : row;
 }
 
 async function saveEventRsvp(playerId, eventId, { status, party_size, message, message_visibility, now = new Date() } = {}) {
-  const allowed = { yes: 1, no: 1, maybe: 1 };
-  if (!allowed[status]) throw httpError('Choose Yes, No, or Maybe');
+  const allowed = { yes: 1, no: 1 };
+  if (!allowed[status]) throw httpError('Choose Yes or No');
   const event = await getEvent(eventId);
   if (!event) throw httpError('Event not found', 404);
   if (event.status !== 'scheduled') throw httpError('This event is cancelled');
@@ -668,7 +669,6 @@ async function tallyForEvent(event, players) {
   let yesPeople = 0;
   let yesPlayers = 0;
   let no = 0;
-  let maybe = 0;
   let unanswered = 0;
   const invited = event ? await emailedIds(event.id) : new Set();
   const selected = event ? new Set((await inviteeList(event)).map((p) => Number(p.id))) : new Set();
@@ -681,7 +681,7 @@ async function tallyForEvent(event, players) {
       notInvited.push({
         player: p,
         rsvp: r || null,
-        status: r && r.status ? r.status : 'unanswered',
+        status: r && (r.status === 'yes' || r.status === 'no') ? r.status : 'unanswered',
         coming: svc.partyFor(r),
         invited: wasInvited,
       });
@@ -696,11 +696,15 @@ async function tallyForEvent(event, players) {
       yesPlayers++;
       yesPeople += svc.partyFor(r);
     } else if (r.status === 'no') no++;
-    else if (r.status === 'maybe') maybe++;
-    else unanswered++;
+    else {
+      // Old "Maybe" rows count as no response.
+      unanswered++;
+      rows.push({ player: p, rsvp: r, status: 'unanswered', coming: 0, invited: wasInvited });
+      continue;
+    }
     rows.push({ player: p, rsvp: r, status: r.status, coming: svc.partyFor(r), invited: wasInvited });
   }
-  return { yesPeople, yesPlayers, no, maybe, unanswered, rows, notInvited };
+  return { yesPeople, yesPlayers, no, unanswered, rows, notInvited };
 }
 
 async function publicEventWhos(event) {
@@ -902,7 +906,7 @@ async function runEventReminderJob(now = new Date()) {
       const built = mail.eventReminder({
         ...fields,
         ...eventUrls(p, event),
-        responseStatus: r && r.status ? r.status : 'unanswered',
+        responseStatus: r && (r.status === 'yes' || r.status === 'no') ? r.status : 'unanswered',
       });
       records.push(await notify.sendEmail({
         to: p.email,

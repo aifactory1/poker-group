@@ -200,11 +200,15 @@ describe('HTTP flows', () => {
 
     const jsonSave = await c.postJson('/rsvp/' + chris.rsvp_token, {
       _csrf: csrfFrom(page.text),
-      status: 'maybe',
+      status: 'no',
     });
     assert.equal(jsonSave.res.status, 200);
     assert.equal(jsonSave.json && jsonSave.json.ok, true);
-    assert.equal(jsonSave.json.rsvp.status, 'maybe');
+    assert.equal(jsonSave.json.rsvp.status, 'no');
+    // Maybe was removed: it is refused and nothing changes.
+    const maybeSave = await c.postJson('/rsvp/' + chris.rsvp_token, { _csrf: csrfFrom(page.text), status: 'maybe' });
+    assert.equal(maybeSave.res.status, 400);
+    assert.equal((await svc.getRsvp(chris.id, game.id)).status, 'no');
     // restore yes + public message for the who's-playing assertions below
     await svc.saveRsvp(chris.id, game.id, {
       status: 'yes',
@@ -479,7 +483,7 @@ describe('HTTP flows', () => {
     assert.match(page.text, /class="rsvp-cell-btn/);
     const override = await temp.post('/dashboard/rsvp/' + sam.id, {
       _csrf: csrfFrom(page.text),
-      status: 'maybe',
+      status: 'no',
       party_size: '1',
     });
     assert.equal(override.res.status, 302);
@@ -568,7 +572,7 @@ describe('HTTP flows', () => {
     assert.match(res.headers.get('location') || '', /\/login/);
   });
 
-  it('saves an RSVP from an email Yes/No/Maybe link', async () => {
+  it('saves an RSVP from an email Yes/No link', async () => {
     const sam = await svc.getPlayerByEmail('sam@example.com');
     const c = new Client();
     const { res } = await c.get('/rsvp/' + sam.rsvp_token + '?choice=yes');

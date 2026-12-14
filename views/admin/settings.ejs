@@ -41,6 +41,12 @@
         </label>
       </div>
       <div class="grid-2">
+        <label class="field">Max players
+          <input type="number" name="max_players" min="0" max="99" inputmode="numeric" placeholder="No limit" value="<%= settings.max_players > 0 ? settings.max_players : '' %>" />
+          <span class="muted" style="display:block;font-weight:400;margin-top:.25rem">Yes players plus their guests. Leave blank for no limit. When the game is full, new Yeses are blocked and people can join a waitlist.</span>
+        </label>
+      </div>
+      <div class="grid-2">
         <label class="field">Default start time
           <input type="time" name="default_start_time" value="<%= settings.default_start_time %>" />
         </label>

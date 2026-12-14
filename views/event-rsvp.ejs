@@ -40,7 +40,6 @@
       <div class="rsvp-btns" role="group" aria-label="RSVP">
         <button type="submit" class="btn btn-yes" name="choice" value="yes" data-rsvp="yes" aria-pressed="<%= rsvp && rsvp.status === 'yes' ? 'true' : 'false' %>"><%= rsvp && rsvp.status === 'yes' ? '✓ Yes' : 'Yes' %></button>
         <button type="submit" class="btn btn-no" name="choice" value="no" data-rsvp="no" aria-pressed="<%= rsvp && rsvp.status === 'no' ? 'true' : 'false' %>"><%= rsvp && rsvp.status === 'no' ? '✓ No' : 'No' %></button>
-        <button type="submit" class="btn btn-maybe" name="choice" value="maybe" data-rsvp="maybe" aria-pressed="<%= rsvp && rsvp.status === 'maybe' ? 'true' : 'false' %>"><%= rsvp && rsvp.status === 'maybe' ? '✓ Maybe' : 'Maybe' %></button>
       </div>
       <p class="rsvp-saved<%= typeof saved !== 'undefined' && saved ? ' show' : '' %>" id="rsvp-saved" role="status" aria-live="polite"><%= typeof saved !== 'undefined' && saved ? 'Saved' : '' %></p>
       <details class="rsvp-extras" id="rsvp-extras"<%= hasExtras ? ' open' : '' %>>

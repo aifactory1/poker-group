@@ -75,7 +75,7 @@ async function seedPlayersAndGames() {
     { email: 'eric@example.com', status: 'yes', party_size: 1, message: 'Hosting as usual.', message_visibility: 'group' },
     { email: 'mike@example.com', status: 'yes', party_size: 2, message: 'Bringing a guest.', message_visibility: 'group' },
     { email: 'dave@example.com', status: 'yes', party_size: 1, message: '', message_visibility: 'organizer' },
-    { email: 'tom@example.com', status: 'maybe', party_size: 1, message: 'Might be late.', message_visibility: 'organizer' },
+    { email: 'tom@example.com', status: 'no', party_size: 1, message: 'Maybe next week.', message_visibility: 'organizer' },
     { email: 'joe@example.com', status: 'no', party_size: 1, message: 'Out of town.', message_visibility: 'group' },
   ];
   for (const s of samples) {

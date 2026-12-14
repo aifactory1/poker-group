@@ -98,7 +98,6 @@ function rsvpButtons(urls) {
     '<p style="margin:20px 0 8px;">' +
     button(urls.yesUrl, 'Yes', '#1f8a4c') +
     button(urls.noUrl, 'No', '#c0392b') +
-    button(urls.maybeUrl, 'Maybe', '#d4a017') +
     '</p>'
   );
 }
@@ -108,8 +107,7 @@ function rsvpTextLinks(urls) {
   return (
     'RSVP:\n' +
     'Yes: ' + urls.yesUrl + '\n' +
-    'No: ' + urls.noUrl + '\n' +
-    'Maybe: ' + urls.maybeUrl + '\n'
+    'No: ' + urls.noUrl + '\n'
   );
 }
 
@@ -536,7 +534,7 @@ function eventInvite(data) {
   const html = wrap({
     groupName: group,
     title: subject,
-    preheader: eventLabel(data) + ': ' + data.title + ' on ' + data.dateLabel + '. Tap Yes, No or Maybe.',
+    preheader: eventLabel(data) + ': ' + data.title + ' on ' + data.dateLabel + '. Tap Yes or No.',
     bodyHtml:
       eventTagHtml(data) +
       heading(data.title) +
@@ -552,7 +550,6 @@ function eventReminder(data) {
   const subject = 'Reminder: ' + eventSubject(data);
   let lead;
   if (data.responseStatus === 'yes') lead = 'You\'re down as a Yes. Still good? Tap a button to change your answer.';
-  else if (data.responseStatus === 'maybe') lead = 'You\'re down as a Maybe. Can you let us know for sure?';
   else lead = 'We haven\'t heard from you yet. Can you make it?';
   const text =
     'Reminder: ' + data.title + '\n' + eventTag(data) + '\n\n' + lead + '\n\n' +
@@ -613,6 +610,65 @@ function eventUpdate(data) {
   return { subject, text, html };
 }
 
+// "This week's game is full": sent once, to players who haven't answered. Links to the RSVP page, which offers the waitlist.
+function gameFull(data) {
+  const group = data.groupName || 'Poker Group';
+  const themed = !!data.themeTitle;
+  const subject = themed
+    ? 'This week\'s game is full — ' + data.themeTitle
+    : 'This week\'s game is full — ' + group + ' on ' + data.dateLabel;
+  const timeLabel = timeRange(data.startLabel, data.endLabel);
+  const lead = data.maxPlayers
+    ? 'All ' + data.maxPlayers + ' spots are taken.'
+    : 'Every spot is taken.';
+  const ask = 'Want a seat if someone drops out? Join the waitlist and we\'ll email you the moment a spot opens.';
+  const text =
+    themeLeadText(data) +
+    'This week\'s game is full.\n' + lead + '\n\n' +
+    detailsText(detailsFrom(data, timeLabel)) +
+    '\n' + ask + '\n' +
+    'Join the waitlist: ' + data.rsvpUrl + '\n';
+  const html = wrap({
+    groupName: group,
+    title: subject,
+    preheader: lead + ' Join the waitlist in case a spot opens.',
+    bodyHtml:
+      (themed ? heading(data.themeTitle) + themeNoteHtml(data) : '') +
+      heading('This week\'s game is full') +
+      para(lead) +
+      detailsHtml(detailsFrom(data, timeLabel)) +
+      para(ask) +
+      '<p style="margin:20px 0 8px;">' + button(data.rsvpUrl, 'Join the waitlist', '#0a3d26') + '</p>',
+  });
+  return { subject, text, html };
+}
+
+// "A spot opened — first to click gets it": sent to the waitlist when room appears.
+function spotOpened(data) {
+  const group = data.groupName || 'Poker Group';
+  const themed = !!data.themeTitle;
+  const subject = 'A spot opened — ' + (themed ? data.themeTitle + ' on ' + data.dateLabel : group + ' on ' + data.dateLabel);
+  const timeLabel = timeRange(data.startLabel, data.endLabel);
+  const lead = 'A spot opened — first to click gets it.';
+  const text =
+    themeLeadText(data) +
+    lead + '\n\n' +
+    detailsText(detailsFrom(data, timeLabel)) +
+    '\nTap here and choose Yes to grab it: ' + data.rsvpUrl + '\n';
+  const html = wrap({
+    groupName: group,
+    title: subject,
+    preheader: lead,
+    bodyHtml:
+      (themed ? heading(data.themeTitle) + themeNoteHtml(data) : '') +
+      heading('A spot opened') +
+      para('First to click gets it.') +
+      detailsHtml(detailsFrom(data, timeLabel)) +
+      '<p style="margin:20px 0 8px;">' + button(data.rsvpUrl, 'Grab the spot', '#1f8a4c') + '</p>',
+  });
+  return { subject, text, html };
+}
+
 // Optional "Send update to players" after a theme is added to a game whose invite already went out.
 function themeUpdate(data) {
   const group = data.groupName || 'Poker Group';
@@ -638,6 +694,8 @@ function themeUpdate(data) {
 }
 
 module.exports = {
+  gameFull,
+  spotOpened,
   themeUpdate,
   eventInvite,
   eventReminder,

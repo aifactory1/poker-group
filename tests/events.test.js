@@ -131,7 +131,7 @@ describe('special events', () => {
     const base = svc.rsvpUrl(alice) + '/event/' + event.id;
     assert.ok(aliceMail.text.includes(base + '?choice=yes'));
     assert.ok(aliceMail.text.includes(base + '?choice=no'));
-    assert.ok(aliceMail.text.includes(base + '?choice=maybe'));
+    assert.ok(!aliceMail.text.includes('choice=maybe'), 'no Maybe link');
     assert.doesNotMatch(aliceMail.subject, /you're invited for/);
     assert.equal(aliceMail.meta.eventId, event.id);
     assert.equal((await events.getEvent(event.id)).invited_at != null, true);
@@ -185,15 +185,19 @@ describe('special events', () => {
     const r = await events.saveEventRsvp(alice.id, ev.id, { now: NOW, status: 'yes', party_size: 2, message: 'Bringing my wife', message_visibility: 'group' });
     assert.equal(r.status, 'yes');
     assert.equal(r.party_size, 2);
-    await events.saveEventRsvp(bob.id, ev.id, { now: NOW, status: 'maybe', party_size: 4 });
+    await events.saveEventRsvp(bob.id, ev.id, { now: NOW, status: 'no', party_size: 4 });
     assert.equal((await events.getEventRsvp(bob.id, ev.id)).party_size, 1);
-    await assert.rejects(() => events.saveEventRsvp(cara.id, ev.id, { now: NOW, status: 'sure' }), /Yes, No, or Maybe/);
+    await assert.rejects(() => events.saveEventRsvp(cara.id, ev.id, { now: NOW, status: 'sure' }), /Yes or No/);
+    await assert.rejects(() => events.saveEventRsvp(cara.id, ev.id, { now: NOW, status: 'maybe' }), /Yes or No/);
+    // Bob answered before Maybe was removed: simulate the old row. It reads as no response.
+    await getDb().run("UPDATE event_rsvps SET status = 'maybe' WHERE player_id = ? AND event_id = ?", [bob.id, ev.id]);
+    assert.equal((await events.getEventRsvp(bob.id, ev.id)).status, '');
     const t = await events.tallyForEvent(ev);
     assert.equal(t.yesPeople, 2);
     assert.equal(t.yesPlayers, 1);
-    assert.equal(t.maybe, 1);
+    assert.equal(t.maybe, undefined);
     assert.equal(t.no, 0);
-    assert.equal(t.unanswered, t.rows.length - 2);
+    assert.equal(t.unanswered, t.rows.length - 1, 'an old Maybe counts as no response');
     assert.deepEqual(await counts(), before, 'no game rows touched');
     const view = await events.publicEventWhos(ev);
     const row = view.rows.find((x) => x.name === 'Alice');
@@ -242,8 +246,8 @@ describe('special events', () => {
     assert.equal(events.reminderDate({ event_date: '2026-01-15', rsvp_deadline: '2026-01-15' }), '2026-01-13');
   });
 
-  it('sends one reminder to yes, maybe and no-response players, and never again', async () => {
-    // Alice yes, Bob maybe, Cara yes -> make Cara "no", leaving seed players as non-responders.
+  it('sends one reminder to yes and no-response players (an old Maybe counts as no response), and never again', async () => {
+    // Alice yes, Bob old Maybe, Cara yes -> make Cara "no", leaving seed players as non-responders.
     await events.saveEventRsvp(cara.id, ev.id, { now: NOW, status: 'no' });
     assert.equal((await emailLogs('event_reminder')).length, 0);
 
@@ -263,7 +267,7 @@ describe('special events', () => {
     const aliceR = reminders.find((p) => p.to === 'alice.events@gmail.com');
     assert.equal(aliceR.subject, 'Reminder: Quarterly Dinner: Thu Jan 15, 6:30 PM');
     assert.match(aliceR.text, /down as a Yes/);
-    assert.match(reminders.find((p) => p.to === 'bob.events@gmail.com').text, /down as a Maybe/);
+    assert.match(reminders.find((p) => p.to === 'bob.events@gmail.com').text, /haven't heard from you/);
     const nonResponder = reminders.find((p) => /example\.com$/.test(p.to));
     assert.ok(nonResponder);
     assert.match(nonResponder.text, /haven't heard from you/);
@@ -383,7 +387,6 @@ describe('special events', () => {
       deadlineLabel: 'Wed Jan 14',
       yesUrl: 'https://x/y?choice=yes',
       noUrl: 'https://x/y?choice=no',
-      maybeUrl: 'https://x/y?choice=maybe',
       rsvpUrl: 'https://x/y',
     };
     for (const built of [mail.eventInvite(data), mail.eventReminder(data), mail.eventCancel(data), mail.eventUpdate({ ...data, changes: ['Time: a → b'] })]) {
@@ -659,10 +662,10 @@ describe('special events over HTTP', () => {
     const json = await fetch(base + urlBase, {
       method: 'POST',
       headers: { cookie: player.cookieHeader(), 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json', 'x-csrf-token': csrfFrom(page.text) },
-      body: new URLSearchParams({ _csrf: csrfFrom(page.text), status: 'maybe' }).toString(),
+      body: new URLSearchParams({ _csrf: csrfFrom(page.text), status: 'no' }).toString(),
     });
     assert.equal(json.status, 200);
-    assert.equal((await json.json()).rsvp.status, 'maybe');
+    assert.equal((await json.json()).rsvp.status, 'no');
   });
 
   it('bad tokens and unknown events are 404, and the game RSVP page is unchanged', async () => {
@@ -682,7 +685,8 @@ describe('special events over HTTP', () => {
     assert.match(page.text, /id="attendees-table"/);
     assert.match(page.text, /Finn/);
     assert.match(page.text, /<div class="n">0<\/div><div class="l">Yes/);
-    assert.match(page.text, /<div class="n">1<\/div><div class="l">Maybe/);
+    assert.match(page.text, /<div class="n">1<\/div><div class="l">No/);
+    assert.doesNotMatch(page.text, />Maybe</);
   });
 
   it('resends one invite from the roster', async () => {

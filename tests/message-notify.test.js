@@ -182,13 +182,13 @@ describe('private message notify debounce', () => {
   it('switching a pending message to group-visible sends nothing', async () => {
     const before = await logIds();
     await svc.saveRsvp(player.id, game.id, {
-      status: 'maybe',
+      status: 'no',
       party_size: 1,
       message: 'Might be late, telling everyone',
       message_visibility: 'organizer',
     });
     await svc.saveRsvp(player.id, game.id, {
-      status: 'maybe',
+      status: 'no',
       party_size: 1,
       message: 'Might be late, telling everyone',
       message_visibility: 'group',
